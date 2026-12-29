@@ -52,6 +52,21 @@ const INITIAL_USERS = [
   { username: 'sumberrezeki', password: '123', role: 'warteg', name: 'Warteg Sumber Rezeki', phone: '081211110002', rekanUsernames: ['siti'] },
 ];
 
+const MONTHS = [
+  { value: 0, label: 'Januari' },
+  { value: 1, label: 'Februari' },
+  { value: 2, label: 'Maret' },
+  { value: 3, label: 'April' },
+  { value: 4, label: 'Mei' },
+  { value: 5, label: 'Juni' },
+  { value: 6, label: 'Juli' },
+  { value: 7, label: 'Agustus' },
+  { value: 8, label: 'September' },
+  { value: 9, label: 'Oktober' },
+  { value: 10, label: 'November' },
+  { value: 11, label: 'Desember' },
+];
+
 const getWartegRekanList = (warteg) => {
   if (Array.isArray(warteg?.rekanUsernames)) {
     return warteg.rekanUsernames.filter(Boolean);
@@ -71,6 +86,23 @@ const formatRp = (num) => {
 };
 
 const todayStr = () => new Date().toISOString().split('T')[0];
+
+const daysAgoStr = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().split('T')[0];
+};
+
+const parseDateOnly = (dateInput) => {
+  if (!dateInput) return null;
+  const str = String(dateInput).split('T')[0];
+  const parts = str.split('-');
+  if (parts.length === 3) {
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0);
+  }
+  const fallback = new Date(dateInput);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+};
 
 const compressImage = (file, maxWidth = 800, quality = 0.6) =>
   new Promise((resolve) => {
@@ -106,7 +138,14 @@ export default function App() {
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [periodFilter, setPeriodFilter] = useState('minggu');
+
+  // Filter Ringkasan Keuangan: mingguan (rentang tanggal), bulanan, tahunan
+  const nowDate = new Date();
+  const [periodMode, setPeriodMode] = useState('minggu');
+  const [weekStart, setWeekStart] = useState(() => daysAgoStr(6));
+  const [weekEnd, setWeekEnd] = useState(() => todayStr());
+  const [selectedMonth, setSelectedMonth] = useState(() => nowDate.getMonth());
+  const [selectedYear, setSelectedYear] = useState(() => nowDate.getFullYear());
 
   useEffect(() => {
     const seedIfEmpty = async () => {
@@ -163,6 +202,23 @@ export default function App() {
     return map;
   }, [rekanUsers]);
 
+  const availableYears = useMemo(() => {
+    const years = new Set([new Date().getFullYear()]);
+    for (const r of dailyReports) {
+      const d = parseDateOnly(r.date);
+      if (d) years.add(d.getFullYear());
+    }
+    for (const e of opExpenses) {
+      const d = parseDateOnly(e.date);
+      if (d) years.add(d.getFullYear());
+    }
+    for (const i of issues) {
+      const d = parseDateOnly(i.createdAt);
+      if (d) years.add(d.getFullYear());
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  }, [dailyReports, opExpenses, issues]);
+
   const handleLogin = (e) => {
     e.preventDefault();
     const uname = loginUsername.trim().toLowerCase();
@@ -211,23 +267,64 @@ export default function App() {
     [issues, allowedUsernames]
   );
 
-  const summaryByPeriod = useMemo(() => {
-    const now = new Date();
-    const days = periodFilter === 'minggu' ? 7 : periodFilter === 'bulan' ? 30 : 365;
-    const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const isDateInSelectedPeriod = (dateVal) => {
+    const dt = parseDateOnly(dateVal);
+    if (!dt) return false;
 
-    const periodDaily = filteredDaily.filter((r) => new Date(r.date) >= cutoff);
-    const periodOp = filteredOp.filter((e) => new Date(e.date) >= cutoff);
+    if (periodMode === 'minggu') {
+      const start = parseDateOnly(weekStart);
+      const end = parseDateOnly(weekEnd);
+      if (!start && !end) return true;
+      const minBound = start && end ? (start <= end ? start : end) : start || end;
+      const maxBound = start && end ? (start <= end ? end : start) : start || end;
+      const startDay = new Date(minBound.getFullYear(), minBound.getMonth(), minBound.getDate(), 0, 0, 0);
+      const endDay = new Date(maxBound.getFullYear(), maxBound.getMonth(), maxBound.getDate(), 23, 59, 59);
+      return dt >= startDay && dt <= endDay;
+    }
+
+    if (periodMode === 'bulan') {
+      return dt.getMonth() === Number(selectedMonth) && dt.getFullYear() === Number(selectedYear);
+    }
+
+    return dt.getFullYear() === Number(selectedYear);
+  };
+
+  const periodLabelText = useMemo(() => {
+    if (periodMode === 'minggu') {
+      return `Mingguan (${weekStart || '-'} s/d ${weekEnd || '-'})`;
+    }
+    if (periodMode === 'bulan') {
+      const bln = MONTHS.find((m) => m.value === Number(selectedMonth))?.label || '';
+      return `Bulanan (${bln} ${selectedYear})`;
+    }
+    return `Tahunan (${selectedYear})`;
+  }, [periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
+
+  const summaryByPeriod = useMemo(() => {
+    const periodDaily = filteredDaily.filter((r) => isDateInSelectedPeriod(r.date));
+    const periodOp = filteredOp.filter((e) => isDateInSelectedPeriod(e.date));
+    const periodConfirmedRepair = filteredIssues.filter(
+      (i) => i.status === 'confirmed' && isDateInSelectedPeriod(i.confirmedAt || i.createdAt)
+    );
 
     const totalKotor = periodDaily.reduce((s, r) => s + Number(r.pendapatanKotor || 0), 0);
     const totalModal = periodDaily.reduce((s, r) => s + Number(r.modal || 0), 0);
     const totalBensin = periodDaily.reduce((s, r) => s + Number(r.bensin || 0), 0);
     const totalLain = periodDaily.reduce((s, r) => s + Number(r.pengeluaranLain || 0), 0);
     const totalOp = periodOp.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp;
+    const totalPerbaikan = periodConfirmedRepair.reduce((s, i) => s + Number(i.repairCost || 0), 0);
+    const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp - totalPerbaikan;
 
-    return { totalKotor, totalModal, totalBensin, totalLain, totalOp, totalBersih };
-  }, [filteredDaily, filteredOp, periodFilter]);
+    return {
+      totalKotor,
+      totalModal,
+      totalBensin,
+      totalLain,
+      totalOp,
+      totalPerbaikan,
+      totalBersih
+    };
+  }, [filteredDaily, filteredOp, filteredIssues, periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
 
   const [dDate, setDDate] = useState(todayStr());
   const [dKotor, setDKotor] = useState('');
@@ -288,6 +385,11 @@ export default function App() {
   const [issueDesc, setIssueDesc] = useState('');
   const [issuePhoto, setIssuePhoto] = useState('');
 
+  // State konfirmasi masalah untuk Admin & Rekan
+  const [confirmingIssueId, setConfirmingIssueId] = useState(null);
+  const [confirmRepairCost, setConfirmRepairCost] = useState('');
+  const [confirmNote, setConfirmNote] = useState('');
+
   const handlePhotoChange = async (e) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -309,10 +411,37 @@ export default function App() {
       description: issueDesc,
       photoBase64: issuePhoto,
       reportedBy: currentUser.name,
+      status: 'pending',
+      repairCost: 0,
+      resolutionNote: '',
+      confirmedBy: '',
+      confirmedAt: '',
       createdAt: new Date().toISOString()
     });
     setIssueTitle(''); setIssueDesc(''); setIssuePhoto('');
     alert('Laporan masalah berhasil dikirim!');
+  };
+
+  const handleOpenConfirmIssue = (issue) => {
+    setConfirmingIssueId(issue.id);
+    setConfirmRepairCost(issue.repairCost ? String(issue.repairCost) : '');
+    setConfirmNote(issue.resolutionNote || '');
+  };
+
+  const handleSubmitConfirmIssue = async (e, issue) => {
+    e.preventDefault();
+    const cost = Math.max(0, Number(confirmRepairCost) || 0);
+    await updateDoc(doc(db, 'issues', issue.id), {
+      status: 'confirmed',
+      repairCost: cost,
+      resolutionNote: confirmNote.trim(),
+      confirmedBy: `${currentUser.name} (${currentUser.role.toUpperCase()})`,
+      confirmedAt: issue.confirmedAt || new Date().toISOString()
+    });
+    setConfirmingIssueId(null);
+    setConfirmRepairCost('');
+    setConfirmNote('');
+    alert('Laporan masalah berhasil dikonfirmasi!');
   };
 
   const [newRole, setNewRole] = useState('warteg');
@@ -462,6 +591,8 @@ export default function App() {
       : []),
   ];
 
+  const canConfirmIssue = currentUser.role === 'admin' || currentUser.role === 'rekan';
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <header className="bg-emerald-700 text-white px-4 py-3 shadow-md sticky top-0 z-20">
@@ -509,24 +640,110 @@ export default function App() {
       <main className="max-w-6xl w-full mx-auto p-4 flex-1 space-y-6">
         {activeTab === 'dashboard' && currentUser.role !== 'warteg' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-800">Ringkasan Keuangan</h2>
-              <div className="flex bg-white border border-slate-200 rounded-lg p-1 text-sm">
-                {['minggu', 'bulan', 'tahun'].map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => setPeriodFilter(p)}
-                    className={`px-3 py-1 rounded-md capitalize font-medium transition ${
-                      periodFilter === p ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-800">Ringkasan Keuangan</h2>
+                <div className="flex bg-slate-100 rounded-lg p-1 text-sm">
+                  {[
+                    { id: 'minggu', label: 'Mingguan' },
+                    { id: 'bulan', label: 'Bulanan' },
+                    { id: 'tahun', label: 'Tahunan' }
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPeriodMode(p.id)}
+                      className={`px-3 py-1 rounded-md font-medium transition ${
+                        periodMode === p.id ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {periodMode === 'minggu' && (
+                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
+                    <input
+                      type="date"
+                      value={weekStart}
+                      onChange={(e) => setWeekStart(e.target.value)}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Akhir</label>
+                    <input
+                      type="date"
+                      value={weekEnd}
+                      onChange={(e) => setWeekEnd(e.target.value)}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekStart(daysAgoStr(6));
+                      setWeekEnd(todayStr());
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl"
+                  >
+                    7 Hari Terakhir
+                  </button>
+                </div>
+              )}
+
+              {periodMode === 'bulan' && (
+                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Bulan</label>
+                    <select
+                      value={selectedMonth}
+                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                    >
+                      {MONTHS.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Tahun</label>
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                    >
+                      {availableYears.map((yr) => (
+                        <option key={yr} value={yr}>{yr}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {periodMode === 'tahun' && (
+                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Tahun</label>
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                    >
+                      {availableYears.map((yr) => (
+                        <option key={yr} value={yr}>{yr}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                 <p className="text-xs text-slate-500">Pendapatan Kotor</p>
                 <p className="text-xl font-bold text-emerald-700 mt-1">{formatRp(summaryByPeriod.totalKotor)}</p>
@@ -541,8 +758,12 @@ export default function App() {
                 <p className="text-xs text-slate-500">Biaya Operasional (Listrik/Sewa)</p>
                 <p className="text-xl font-bold text-rose-600 mt-1">{formatRp(summaryByPeriod.totalOp)}</p>
               </div>
-              <div className="bg-emerald-600 text-white p-4 rounded-xl shadow-sm col-span-2 md:col-span-3">
-                <p className="text-xs text-emerald-100">Estimasi Pendapatan Bersih ({periodFilter})</p>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+                <p className="text-xs text-slate-500">Biaya Perbaikan Masalah (Terkonfirmasi)</p>
+                <p className="text-xl font-bold text-orange-600 mt-1">{formatRp(summaryByPeriod.totalPerbaikan)}</p>
+              </div>
+              <div className="bg-emerald-600 text-white p-4 rounded-xl shadow-sm sm:col-span-2 lg:col-span-4">
+                <p className="text-xs text-emerald-100">Estimasi Pendapatan Bersih — {periodLabelText}</p>
                 <p className="text-2xl font-bold mt-1">{formatRp(summaryByPeriod.totalBersih)}</p>
               </div>
             </div>
@@ -816,20 +1037,107 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredIssues.map((i) => (
-                <div key={i.id} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <p className="font-bold text-slate-800">{i.title}</p>
-                      <p className="text-xs text-slate-500">{i.wartegName} • oleh {i.reportedBy}</p>
+              {filteredIssues.map((i) => {
+                const isConfirmed = i.status === 'confirmed';
+                const isEditingConfirm = confirmingIssueId === i.id;
+                return (
+                  <div key={i.id} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                    <div className="flex justify-between items-start gap-2">
+                      <div>
+                        <p className="font-bold text-slate-800">{i.title}</p>
+                        <p className="text-xs text-slate-500">{i.wartegName} • oleh {i.reportedBy}</p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                          isConfirmed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {isConfirmed ? 'Terkonfirmasi' : 'Menunggu Konfirmasi'}
+                      </span>
                     </div>
+
+                    <p className="text-sm text-slate-600">{i.description || '-'}</p>
+
+                    {i.photoBase64 && (
+                      <img src={i.photoBase64} alt={i.title} className="w-full h-48 object-cover rounded-xl border" />
+                    )}
+
+                    {isConfirmed && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1">
+                        <p className="font-semibold text-slate-700">
+                          Biaya Perbaikan: <span className="text-orange-600">{formatRp(i.repairCost || 0)}</span>
+                        </p>
+                        {i.resolutionNote && (
+                          <p className="text-slate-600">Catatan: {i.resolutionNote}</p>
+                        )}
+                        {i.confirmedBy && (
+                          <p className="text-slate-400">Dikonfirmasi oleh {i.confirmedBy}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {canConfirmIssue && !isEditingConfirm && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenConfirmIssue(i)}
+                        className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition"
+                      >
+                        {isConfirmed ? 'Ubah Konfirmasi / Biaya Perbaikan' : 'Konfirmasi Masalah & Biaya Perbaikan'}
+                      </button>
+                    )}
+
+                    {canConfirmIssue && isEditingConfirm && (
+                      <form
+                        onSubmit={(e) => handleSubmitConfirmIssue(e, i)}
+                        className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2.5"
+                      >
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Biaya Perbaikan (Rp) — kosongkan/0 jika tidak ada biaya
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={confirmRepairCost}
+                            onChange={(e) => setConfirmRepairCost(e.target.value)}
+                            placeholder="Contoh: 150000"
+                            className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Catatan Penanganan / Perbaikan
+                          </label>
+                          <input
+                            type="text"
+                            value={confirmNote}
+                            onChange={(e) => setConfirmNote(e.target.value)}
+                            placeholder="Contoh: Ganti selang regulator gas"
+                            className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg"
+                          >
+                            Simpan Konfirmasi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingIssueId(null)}
+                            className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
-                  <p className="text-sm text-slate-600">{i.description}</p>
-                  {i.photoBase64 && (
-                    <img src={i.photoBase64} alt={i.title} className="w-full h-48 object-cover rounded-xl border" />
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
