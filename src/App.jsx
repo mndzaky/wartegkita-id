@@ -48,9 +48,19 @@ const INITIAL_USERS = [
   { username: 'adminpusat', password: '12345', role: 'admin', name: 'Admin Pusat (Owner)', phone: '081200000001' },
   { username: 'hendra', password: '123', role: 'rekan', name: 'Hendra Wijaya', phone: '081200000002' },
   { username: 'siti', password: '123', role: 'rekan', name: 'Siti Aminah', phone: '081200000003' },
-  { username: 'baharijaya', password: '123', role: 'warteg', name: 'Warteg Bahari Jaya', phone: '081211110001', rekanUsername: 'hendra' },
-  { username: 'sumberrezeki', password: '123', role: 'warteg', name: 'Warteg Sumber Rezeki', phone: '081211110002', rekanUsername: 'siti' },
+  { username: 'baharijaya', password: '123', role: 'warteg', name: 'Warteg Bahari Jaya', phone: '081211110001', rekanUsernames: ['hendra'] },
+  { username: 'sumberrezeki', password: '123', role: 'warteg', name: 'Warteg Sumber Rezeki', phone: '081211110002', rekanUsernames: ['siti'] },
 ];
+
+const getWartegRekanList = (warteg) => {
+  if (Array.isArray(warteg?.rekanUsernames)) {
+    return warteg.rekanUsernames.filter(Boolean);
+  }
+  if (warteg?.rekanUsername) {
+    return [warteg.rekanUsername];
+  }
+  return [];
+};
 
 const formatRp = (num) => {
   return new Intl.NumberFormat('id-ID', {
@@ -140,6 +150,19 @@ export default function App() {
     };
   }, []);
 
+  const rekanUsers = useMemo(
+    () => users.filter((u) => u.role === 'rekan'),
+    [users]
+  );
+
+  const rekanNameMap = useMemo(() => {
+    const map = {};
+    for (const r of rekanUsers) {
+      map[r.username] = r.name;
+    }
+    return map;
+  }, [rekanUsers]);
+
   const handleLogin = (e) => {
     e.preventDefault();
     const uname = loginUsername.trim().toLowerCase();
@@ -165,7 +188,9 @@ export default function App() {
     const allWartegs = users.filter((u) => u.role === 'warteg');
     if (!currentUser) return [];
     if (currentUser.role === 'admin') return allWartegs;
-    if (currentUser.role === 'rekan') return allWartegs.filter((w) => w.rekanUsername === currentUser.username);
+    if (currentUser.role === 'rekan') {
+      return allWartegs.filter((w) => getWartegRekanList(w).includes(currentUser.username));
+    }
     return allWartegs.filter((w) => w.username === currentUser.username);
   }, [users, currentUser]);
 
@@ -295,21 +320,28 @@ export default function App() {
   const [newPassword, setNewPassword] = useState('');
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newRekan, setNewRekan] = useState('');
+  const [newRekanList, setNewRekanList] = useState([]);
 
-  // State untuk edit akun yang sudah ada
   const [editingUser, setEditingUser] = useState(null);
   const [editName, setEditName] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [editPhone, setEditPhone] = useState('');
-  const [editRekan, setEditRekan] = useState('');
+  const [editRekanList, setEditRekanList] = useState([]);
+
+  const toggleRekanSelection = (currentList, setListFn, rekanUname) => {
+    if (currentList.includes(rekanUname)) {
+      setListFn(currentList.filter((item) => item !== rekanUname));
+    } else {
+      setListFn([...currentList, rekanUname]);
+    }
+  };
 
   const handleStartEdit = (user) => {
     setEditingUser(user);
     setEditName(user.name || '');
     setEditPassword(user.password || '');
     setEditPhone(user.phone || '');
-    setEditRekan(user.rekanUsername || '');
+    setEditRekanList(user.role === 'warteg' ? getWartegRekanList(user) : []);
   };
 
   const handleUpdateUser = async (e) => {
@@ -323,7 +355,9 @@ export default function App() {
       name: editName.trim(),
       password: editPassword.trim(),
       phone: editPhone.trim(),
-      ...(editingUser.role === 'warteg' ? { rekanUsername: editRekan } : {})
+      ...(editingUser.role === 'warteg'
+        ? { rekanUsernames: editRekanList, rekanUsername: editRekanList[0] || '' }
+        : {})
     };
 
     await updateDoc(doc(db, 'users', editingUser.username), payload);
@@ -349,9 +383,11 @@ export default function App() {
       role: newRole,
       name: newName,
       phone: newPhone,
-      ...(newRole === 'warteg' ? { rekanUsername: newRekan } : {})
+      ...(newRole === 'warteg'
+        ? { rekanUsernames: newRekanList, rekanUsername: newRekanList[0] || '' }
+        : {})
     });
-    setNewUsername(''); setNewPassword(''); setNewName(''); setNewPhone(''); setNewRekan('');
+    setNewUsername(''); setNewPassword(''); setNewName(''); setNewPhone(''); setNewRekanList([]);
     alert(`Akun ${uname} berhasil dibuat!`);
   };
 
@@ -851,17 +887,25 @@ export default function App() {
                   </div>
                   {editingUser.role === 'warteg' && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Rekan Bisnis</label>
-                      <select
-                        value={editRekan}
-                        onChange={(e) => setEditRekan(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
-                      >
-                        <option value="">Pilih Rekan Bisnis (Opsional)</option>
-                        {users.filter((u) => u.role === 'rekan').map((r) => (
-                          <option key={r.username} value={r.username}>{r.name} ({r.username})</option>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        Rekan Bisnis Pemegang Cabang (Bisa pilih lebih dari satu)
+                      </label>
+                      <div className="bg-white border border-slate-300 rounded-xl p-2.5 max-h-40 overflow-y-auto space-y-1.5">
+                        {rekanUsers.length === 0 && (
+                          <p className="text-xs text-slate-400">Belum ada akun rekan bisnis.</p>
+                        )}
+                        {rekanUsers.map((r) => (
+                          <label key={r.username} className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editRekanList.includes(r.username)}
+                              onChange={() => toggleRekanSelection(editRekanList, setEditRekanList, r.username)}
+                              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <span>{r.name} <span className="text-xs text-slate-400">({r.username})</span></span>
+                          </label>
                         ))}
-                      </select>
+                      </div>
                     </div>
                   )}
                   <div className="flex gap-2 pt-1">
@@ -890,7 +934,10 @@ export default function App() {
               <form onSubmit={handleAddUser} className="space-y-3">
                 <select
                   value={newRole}
-                  onChange={(e) => setNewRole(e.target.value)}
+                  onChange={(e) => {
+                    setNewRole(e.target.value);
+                    setNewRekanList([]);
+                  }}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
                 >
                   <option value="warteg">Akun Warteg (Karyawan)</option>
@@ -930,16 +977,27 @@ export default function App() {
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
                 />
                 {newRole === 'warteg' && (
-                  <select
-                    value={newRekan}
-                    onChange={(e) => setNewRekan(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
-                  >
-                    <option value="">Pilih Rekan Bisnis (Opsional)</option>
-                    {users.filter((u) => u.role === 'rekan').map((r) => (
-                      <option key={r.username} value={r.username}>{r.name} ({r.username})</option>
-                    ))}
-                  </select>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                      Rekan Bisnis Pemegang Cabang (Opsional, bisa pilih lebih dari satu)
+                    </label>
+                    <div className="bg-slate-50 border border-slate-300 rounded-xl p-2.5 max-h-40 overflow-y-auto space-y-1.5">
+                      {rekanUsers.length === 0 && (
+                        <p className="text-xs text-slate-400">Belum ada akun rekan bisnis.</p>
+                      )}
+                      {rekanUsers.map((r) => (
+                        <label key={r.username} className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={newRekanList.includes(r.username)}
+                            onChange={() => toggleRekanSelection(newRekanList, setNewRekanList, r.username)}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <span>{r.name} <span className="text-xs text-slate-400">({r.username})</span></span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 )}
                 <button type="submit" className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm">
                   Buat Akun
@@ -964,37 +1022,45 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {users.map((u) => (
-                      <tr key={u.username}>
-                        <td className="p-3 font-mono font-medium">{u.username}</td>
-                        <td className="p-3 uppercase text-xs font-bold">{u.role}</td>
-                        <td className="p-3">{u.name}</td>
-                        <td className="p-3">{u.phone || '-'}</td>
-                        <td className="p-3">{u.rekanUsername || '-'}</td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(u)}
-                              className="text-emerald-600 hover:text-emerald-800 p-1"
-                              title="Edit akun / ganti password"
-                            >
-                              <Pencil size={16} />
-                            </button>
-                            {u.username !== 'adminpusat' && (
+                    {users.map((u) => {
+                      const rekanDisplay =
+                        u.role === 'warteg'
+                          ? getWartegRekanList(u)
+                              .map((uname) => rekanNameMap[uname] || uname)
+                              .join(', ') || '-'
+                          : '-';
+                      return (
+                        <tr key={u.username}>
+                          <td className="p-3 font-mono font-medium">{u.username}</td>
+                          <td className="p-3 uppercase text-xs font-bold">{u.role}</td>
+                          <td className="p-3">{u.name}</td>
+                          <td className="p-3">{u.phone || '-'}</td>
+                          <td className="p-3">{rekanDisplay}</td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleDeleteUser(u.username)}
-                                className="text-red-500 hover:text-red-700 p-1"
-                                title="Hapus akun"
+                                onClick={() => handleStartEdit(u)}
+                                className="text-emerald-600 hover:text-emerald-800 p-1"
+                                title="Edit akun / ganti password / atur rekan"
                               >
-                                <Trash2 size={16} />
+                                <Pencil size={16} />
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              {u.username !== 'adminpusat' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUser(u.username)}
+                                  className="text-red-500 hover:text-red-700 p-1"
+                                  title="Hapus akun"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
