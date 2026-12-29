@@ -336,7 +336,7 @@ export default function App() {
                 type="text"
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Contoh: adminpusat"
+                placeholder="Masukkan username"
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                 required
               />
@@ -360,13 +360,6 @@ export default function App() {
               Masuk
             </button>
           </form>
-
-          <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-            <p className="font-semibold text-slate-700 mb-1">Akun Default (Awal):</p>
-            <p>• Admin: <b>adminpusat</b> / <b>12345</b></p>
-            <p>• Rekan: <b>hendra</b> / <b>123</b></p>
-            <p>• Warteg: <b>baharijaya</b> / <b>123</b></p>
-          </div>
         </div>
       </div>
     );
