@@ -80,6 +80,18 @@ const getWartegRekanList = (warteg) => {
   return [];
 };
 
+const getReportTunaiQris = (report) => {
+  const hasTunai = report?.pendapatanTunai !== undefined && report?.pendapatanTunai !== null && report?.pendapatanTunai !== '';
+  const hasQris = report?.pendapatanQris !== undefined && report?.pendapatanQris !== null && report?.pendapatanQris !== '';
+  if (hasTunai || hasQris) {
+    const tunai = Number(report?.pendapatanTunai) || 0;
+    const qris = Number(report?.pendapatanQris) || 0;
+    return { tunai, qris, totalKotor: tunai + qris };
+  }
+  const legacyKotor = Number(report?.pendapatanKotor) || 0;
+  return { tunai: legacyKotor, qris: 0, totalKotor: legacyKotor };
+};
+
 const formatRp = (num) => {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -181,13 +193,18 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState(() => nowDate.getMonth());
   const [selectedYear, setSelectedYear] = useState(() => nowDate.getFullYear());
 
+  // Filter cabang warteg di Ringkasan (Admin & Rekan) dan Laporan Harian (Admin)
+  const [summaryWartegFilter, setSummaryWartegFilter] = useState('ALL');
+  const [dailyWartegFilter, setDailyWartegFilter] = useState('ALL');
+
   const [chartGranularity, setChartGranularity] = useState('hari');
   const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
 
   // State edit Laporan Harian (Admin)
   const [editingDaily, setEditingDaily] = useState(null);
   const [editDDate, setEditDDate] = useState('');
-  const [editDKotor, setEditDKotor] = useState('');
+  const [editDTunai, setEditDTunai] = useState('');
+  const [editDQris, setEditDQris] = useState('');
   const [editDModal, setEditDModal] = useState('');
   const [editDBensin, setEditDBensin] = useState('');
   const [editDLain, setEditDLain] = useState('');
@@ -281,6 +298,8 @@ export default function App() {
       setCurrentUser(found);
       localStorage.setItem('wartegkita_user', JSON.stringify(found));
       setLoginError('');
+      setSummaryWartegFilter('ALL');
+      setDailyWartegFilter('ALL');
       setActiveTab(found.role === 'warteg' ? 'input_harian' : 'dashboard');
     } else {
       setLoginError('Username atau password salah.');
@@ -294,6 +313,8 @@ export default function App() {
     setLoginPassword('');
     setEditingDaily(null);
     setEditingOp(null);
+    setSummaryWartegFilter('ALL');
+    setDailyWartegFilter('ALL');
   };
 
   const allowedWartegs = useMemo(() => {
@@ -306,18 +327,73 @@ export default function App() {
     return allWartegs.filter((w) => w.username === currentUser.username);
   }, [users, currentUser]);
 
+  useEffect(() => {
+    if (
+      summaryWartegFilter !== 'ALL' &&
+      !allowedWartegs.some((w) => w.username === summaryWartegFilter)
+    ) {
+      setSummaryWartegFilter('ALL');
+    }
+    if (
+      dailyWartegFilter !== 'ALL' &&
+      !allowedWartegs.some((w) => w.username === dailyWartegFilter)
+    ) {
+      setDailyWartegFilter('ALL');
+    }
+  }, [allowedWartegs, summaryWartegFilter, dailyWartegFilter]);
+
+  const showSummaryWartegFilter =
+    currentUser &&
+    (currentUser.role === 'admin' ||
+      (currentUser.role === 'rekan' && allowedWartegs.length > 1));
+
+  const summaryTargetUsernames = useMemo(() => {
+    const base = allowedWartegs.map((w) => w.username);
+    if (!showSummaryWartegFilter || summaryWartegFilter === 'ALL') return base;
+    return base.includes(summaryWartegFilter) ? [summaryWartegFilter] : [];
+  }, [allowedWartegs, showSummaryWartegFilter, summaryWartegFilter]);
+
+  const summaryWartegLabel = useMemo(() => {
+    if (!currentUser) return '';
+    if (currentUser.role === 'warteg') return currentUser.name;
+    if (showSummaryWartegFilter && summaryWartegFilter !== 'ALL') {
+      return allowedWartegs.find((w) => w.username === summaryWartegFilter)?.name || summaryWartegFilter;
+    }
+    return currentUser.role === 'admin' ? 'seluruh cabang warteg' : 'seluruh cabang yang dipegang';
+  }, [currentUser, showSummaryWartegFilter, summaryWartegFilter, allowedWartegs]);
+
+  const summaryDaily = useMemo(
+    () => dailyReports.filter((r) => summaryTargetUsernames.includes(r.wartegUsername)),
+    [dailyReports, summaryTargetUsernames]
+  );
+
+  const summaryOp = useMemo(
+    () => opExpenses.filter((e) => summaryTargetUsernames.includes(e.wartegUsername)),
+    [opExpenses, summaryTargetUsernames]
+  );
+
+  const summaryIssues = useMemo(
+    () => issues.filter((i) => summaryTargetUsernames.includes(i.wartegUsername)),
+    [issues, summaryTargetUsernames]
+  );
+
   const allowedUsernames = useMemo(() => allowedWartegs.map((w) => w.username), [allowedWartegs]);
 
-  const filteredDaily = useMemo(
-    () => dailyReports.filter((r) => allowedUsernames.includes(r.wartegUsername)),
-    [dailyReports, allowedUsernames]
-  );
+  const filteredDaily = useMemo(() => {
+    const base = dailyReports.filter((r) => allowedUsernames.includes(r.wartegUsername));
+    if (currentUser?.role === 'admin' && dailyWartegFilter !== 'ALL') {
+      return base.filter((r) => r.wartegUsername === dailyWartegFilter);
+    }
+    return base;
+  }, [dailyReports, allowedUsernames, currentUser, dailyWartegFilter]);
 
   const handleStartEditDaily = (report) => {
     if (currentUser?.role !== 'admin') return;
+    const { tunai, qris } = getReportTunaiQris(report);
     setEditingDaily(report);
     setEditDDate(report.date || todayStr());
-    setEditDKotor(String(report.pendapatanKotor ?? 0));
+    setEditDTunai(String(tunai));
+    setEditDQris(String(qris));
     setEditDModal(String(report.modal ?? 0));
     setEditDBensin(String(report.bensin ?? 0));
     setEditDLain(String(report.pengeluaranLain ?? 0));
@@ -328,7 +404,9 @@ export default function App() {
     e.preventDefault();
     if (!editingDaily || currentUser?.role !== 'admin') return;
 
-    const kotor = Number(editDKotor) || 0;
+    const tunai = Number(editDTunai) || 0;
+    const qris = Number(editDQris) || 0;
+    const kotor = tunai + qris;
     const modal = Number(editDModal) || 0;
     const bensin = Number(editDBensin) || 0;
     const lain = Number(editDLain) || 0;
@@ -336,6 +414,8 @@ export default function App() {
 
     await updateDoc(doc(db, 'daily_reports', editingDaily.id), {
       date: editDDate,
+      pendapatanTunai: tunai,
+      pendapatanQris: qris,
       pendapatanKotor: kotor,
       modal,
       bensin,
@@ -353,22 +433,36 @@ export default function App() {
   const handleExportDailyExcel = () => {
     if (currentUser?.role !== 'admin') return;
 
-    const headers = ['Tanggal', 'Warteg', 'Kotor', 'Modal', 'Bensin', 'Lain-lain', 'Catatan', 'Bersih'];
+    const headers = [
+      'Tanggal',
+      'Warteg',
+      'Tunai',
+      'QRIS',
+      'Kotor',
+      'Modal',
+      'Bensin',
+      'Lain-lain',
+      'Catatan',
+      'Bersih'
+    ];
     const rowsHtml = filteredDaily
-      .map(
-        (r) => `
+      .map((r) => {
+        const { tunai, qris, totalKotor } = getReportTunaiQris(r);
+        return `
           <tr>
             <td>${escapeHtml(r.date || '')}</td>
             <td>${escapeHtml(r.wartegName || '')}</td>
-            <td>${Number(r.pendapatanKotor || 0)}</td>
+            <td>${tunai}</td>
+            <td>${qris}</td>
+            <td>${totalKotor}</td>
             <td>${Number(r.modal || 0)}</td>
             <td>${Number(r.bensin || 0)}</td>
             <td>${Number(r.pengeluaranLain || 0)}</td>
             <td>${escapeHtml(r.catatanLain || '-')}</td>
             <td>${Number(r.pendapatanBersih || 0)}</td>
           </tr>
-        `
-      )
+        `;
+      })
       .join('');
 
     const htmlTable = `
@@ -393,7 +487,8 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `laporan-harian-wartegkita-${todayStr()}.xls`;
+    const suffix = dailyWartegFilter !== 'ALL' ? `-${dailyWartegFilter}` : '';
+    link.download = `laporan-harian-wartegkita${suffix}-${todayStr()}.xls`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -475,13 +570,15 @@ export default function App() {
   }, [periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
 
   const summaryByPeriod = useMemo(() => {
-    const periodDaily = filteredDaily.filter((r) => isDateInSelectedPeriod(r.date));
-    const periodOp = filteredOp.filter((e) => isDateInSelectedPeriod(e.date));
-    const periodConfirmedRepair = filteredIssues.filter(
+    const periodDaily = summaryDaily.filter((r) => isDateInSelectedPeriod(r.date));
+    const periodOp = summaryOp.filter((e) => isDateInSelectedPeriod(e.date));
+    const periodConfirmedRepair = summaryIssues.filter(
       (i) => i.status === 'confirmed' && isDateInSelectedPeriod(i.confirmedAt || i.createdAt)
     );
 
-    const totalKotor = periodDaily.reduce((s, r) => s + Number(r.pendapatanKotor || 0), 0);
+    const totalTunai = periodDaily.reduce((s, r) => s + getReportTunaiQris(r).tunai, 0);
+    const totalQris = periodDaily.reduce((s, r) => s + getReportTunaiQris(r).qris, 0);
+    const totalKotor = totalTunai + totalQris;
     const totalModal = periodDaily.reduce((s, r) => s + Number(r.modal || 0), 0);
     const totalBensin = periodDaily.reduce((s, r) => s + Number(r.bensin || 0), 0);
     const totalLain = periodDaily.reduce((s, r) => s + Number(r.pengeluaranLain || 0), 0);
@@ -491,6 +588,8 @@ export default function App() {
     const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp;
 
     return {
+      totalTunai,
+      totalQris,
       totalKotor,
       totalModal,
       totalBensin,
@@ -499,7 +598,7 @@ export default function App() {
       totalPerbaikan,
       totalBersih
     };
-  }, [filteredDaily, filteredOp, filteredIssues, periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
+  }, [summaryDaily, summaryOp, summaryIssues, periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
 
   const chartSeries = useMemo(() => {
     const buckets = new Map();
@@ -510,6 +609,8 @@ export default function App() {
           key,
           label,
           subLabel,
+          tunai: 0,
+          qris: 0,
           kotor: 0,
           pengeluaran: 0,
           bersih: 0
@@ -561,18 +662,20 @@ export default function App() {
       };
     };
 
-    for (const r of filteredDaily) {
+    for (const r of summaryDaily) {
       const info = getBucketInfo(r.date);
       if (!info) continue;
       const b = ensureBucket(info.key, info.label, info.subLabel);
-      const kotor = Number(r.pendapatanKotor || 0);
+      const { tunai, qris, totalKotor } = getReportTunaiQris(r);
       const biayaHarian =
         Number(r.modal || 0) + Number(r.bensin || 0) + Number(r.pengeluaranLain || 0);
-      b.kotor += kotor;
+      b.tunai += tunai;
+      b.qris += qris;
+      b.kotor += totalKotor;
       b.pengeluaran += biayaHarian;
     }
 
-    for (const e of filteredOp) {
+    for (const e of summaryOp) {
       const info = getBucketInfo(e.date);
       if (!info) continue;
       const b = ensureBucket(info.key, info.label, info.subLabel);
@@ -599,6 +702,8 @@ export default function App() {
             key,
             label: m.short,
             subLabel: `${m.label} ${chartYear}`,
+            tunai: 0,
+            qris: 0,
             kotor: 0,
             pengeluaran: 0,
             bersih: 0
@@ -609,7 +714,7 @@ export default function App() {
     }
 
     return list;
-  }, [filteredDaily, filteredOp, chartGranularity, chartYear]);
+  }, [summaryDaily, summaryOp, chartGranularity, chartYear]);
 
   const chartMaxValue = useMemo(() => {
     const maxVal = chartSeries.reduce(
@@ -620,7 +725,8 @@ export default function App() {
   }, [chartSeries]);
 
   const [dDate, setDDate] = useState(todayStr());
-  const [dKotor, setDKotor] = useState('');
+  const [dTunai, setDTunai] = useState('');
+  const [dQris, setDQris] = useState('');
   const [dModal, setDModal] = useState('');
   const [dBensin, setDBensin] = useState('');
   const [dLain, setDLain] = useState('');
@@ -628,7 +734,9 @@ export default function App() {
 
   const handleSaveDaily = async (e) => {
     e.preventDefault();
-    const kotor = Number(dKotor) || 0;
+    const tunai = Number(dTunai) || 0;
+    const qris = Number(dQris) || 0;
+    const kotor = tunai + qris;
     const modal = Number(dModal) || 0;
     const bensin = Number(dBensin) || 0;
     const lain = Number(dLain) || 0;
@@ -638,6 +746,8 @@ export default function App() {
       date: dDate,
       wartegUsername: currentUser.username,
       wartegName: currentUser.name,
+      pendapatanTunai: tunai,
+      pendapatanQris: qris,
       pendapatanKotor: kotor,
       modal,
       bensin,
@@ -646,7 +756,7 @@ export default function App() {
       pendapatanBersih: bersih,
       createdAt: new Date().toISOString()
     });
-    setDKotor(''); setDModal(''); setDBensin(''); setDLain(''); setDCatatanLain('');
+    setDTunai(''); setDQris(''); setDModal(''); setDBensin(''); setDLain(''); setDCatatanLain('');
     alert('Laporan harian berhasil disimpan!');
   };
 
@@ -1000,53 +1110,86 @@ export default function App() {
                 </div>
               </div>
 
-              {periodMode === 'minggu' && (
-                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
+              <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
+                {showSummaryWartegFilter && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
-                    <input
-                      type="date"
-                      value={weekStart}
-                      onChange={(e) => setWeekStart(e.target.value)}
-                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Akhir</label>
-                    <input
-                      type="date"
-                      value={weekEnd}
-                      onChange={(e) => setWeekEnd(e.target.value)}
-                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWeekStart(daysAgoStr(6));
-                      setWeekEnd(todayStr());
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl"
-                  >
-                    7 Hari Terakhir
-                  </button>
-                </div>
-              )}
-
-              {periodMode === 'bulan' && (
-                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Bulan</label>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Filter Cabang Warteg</label>
                     <select
-                      value={selectedMonth}
-                      onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                      value={summaryWartegFilter}
+                      onChange={(e) => setSummaryWartegFilter(e.target.value)}
+                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm bg-white"
                     >
-                      {MONTHS.map((m) => (
-                        <option key={m.value} value={m.value}>{m.label}</option>
+                      <option value="ALL">Semua Cabang ({allowedWartegs.length})</option>
+                      {allowedWartegs.map((w) => (
+                        <option key={w.username} value={w.username}>{w.name}</option>
                       ))}
                     </select>
                   </div>
+                )}
+
+                {periodMode === 'minggu' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Mulai</label>
+                      <input
+                        type="date"
+                        value={weekStart}
+                        onChange={(e) => setWeekStart(e.target.value)}
+                        className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal Akhir</label>
+                      <input
+                        type="date"
+                        value={weekEnd}
+                        onChange={(e) => setWeekEnd(e.target.value)}
+                        className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeekStart(daysAgoStr(6));
+                        setWeekEnd(todayStr());
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl"
+                    >
+                      7 Hari Terakhir
+                    </button>
+                  </>
+                )}
+
+                {periodMode === 'bulan' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Bulan</label>
+                      <select
+                        value={selectedMonth}
+                        onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                        className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                      >
+                        {MONTHS.map((m) => (
+                          <option key={m.value} value={m.value}>{m.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Tahun</label>
+                      <select
+                        value={selectedYear}
+                        onChange={(e) => setSelectedYear(Number(e.target.value))}
+                        className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
+                      >
+                        {availableYears.map((yr) => (
+                          <option key={yr} value={yr}>{yr}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {periodMode === 'tahun' && (
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Tahun</label>
                     <select
@@ -1059,31 +1202,22 @@ export default function App() {
                       ))}
                     </select>
                   </div>
-                </div>
-              )}
-
-              {periodMode === 'tahun' && (
-                <div className="flex flex-wrap items-end gap-3 pt-1 border-t border-slate-100">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Pilih Tahun</label>
-                    <select
-                      value={selectedYear}
-                      onChange={(e) => setSelectedYear(Number(e.target.value))}
-                      className="px-3 py-1.5 border border-slate-300 rounded-xl text-sm"
-                    >
-                      {availableYears.map((yr) => (
-                        <option key={yr} value={yr}>{yr}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-xs text-slate-500">Pendapatan Kotor</p>
+                <p className="text-xs text-slate-500">Pendapatan Kotor (Tunai + QRIS)</p>
                 <p className="text-xl font-bold text-emerald-700 mt-1">{formatRp(summaryByPeriod.totalKotor)}</p>
+                <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <span className="text-slate-600">
+                    Tunai: <strong className="text-slate-800">{formatRp(summaryByPeriod.totalTunai)}</strong>
+                  </span>
+                  <span className="text-sky-700">
+                    QRIS: <strong>{formatRp(summaryByPeriod.totalQris)}</strong>
+                  </span>
+                </div>
               </div>
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                 <p className="text-xs text-slate-500">Total Modal + Bensin + Lainnya</p>
@@ -1095,12 +1229,14 @@ export default function App() {
                 <p className="text-xs text-slate-500">Biaya Operasional (Listrik/Sewa/Tak Terduga)</p>
                 <p className="text-xl font-bold text-rose-600 mt-1">{formatRp(summaryByPeriod.totalOp)}</p>
               </div>
-              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-xs text-slate-500">Biaya Perbaikan Masalah (Terkonfirmasi)</p>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm sm:col-span-2 lg:col-span-3">
+                <p className="text-xs text-slate-500">Biaya Perbaikan Masalah (Terkonfirmasi — sudah masuk Biaya Tak Terduga)</p>
                 <p className="text-xl font-bold text-orange-600 mt-1">{formatRp(summaryByPeriod.totalPerbaikan)}</p>
               </div>
-              <div className="bg-emerald-600 text-white p-4 rounded-xl shadow-sm sm:col-span-2 lg:col-span-4">
-                <p className="text-xs text-emerald-100">Estimasi Pendapatan Bersih — {periodLabelText}</p>
+              <div className="bg-emerald-600 text-white p-4 rounded-xl shadow-sm sm:col-span-2 lg:col-span-3">
+                <p className="text-xs text-emerald-100">
+                  Estimasi Pendapatan Bersih — {periodLabelText} • {summaryWartegLabel}
+                </p>
                 <p className="text-2xl font-bold mt-1">{formatRp(summaryByPeriod.totalBersih)}</p>
               </div>
             </div>
@@ -1109,10 +1245,10 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                    <BarChart3 size={18} className="text-emerald-600" /> Grafik Perbandingan Kotor vs Pengeluaran
+                    <BarChart3 size={18} className="text-emerald-600" /> Grafik Perbandingan Kotor (Tunai & QRIS) vs Pengeluaran
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Menampilkan data {currentUser.role === 'admin' ? 'seluruh cabang warteg' : 'cabang yang dipegang'}
+                    Menampilkan data {summaryWartegLabel}
                   </p>
                 </div>
 
@@ -1155,7 +1291,10 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-sm bg-emerald-600 inline-block" /> Pendapatan Kotor
+                  <span className="w-3 h-3 rounded-sm bg-emerald-600 inline-block" /> Tunai
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-sky-500 inline-block" /> QRIS
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-sm bg-rose-500 inline-block" /> Total Pengeluaran (Modal+Bensin+Lain+Operasional)
@@ -1168,11 +1307,15 @@ export default function App() {
                 </div>
               ) : (
                 <div className="overflow-x-auto pb-2">
-                  <div className="min-w-[540px] h-64 flex items-end gap-3 pt-6 px-2 border-b border-slate-200">
+                  <div className="min-w-[560px] h-64 flex items-end gap-3 pt-6 px-2 border-b border-slate-200">
                     {chartSeries.map((item) => {
-                      const kotorPct = Math.max(
-                        item.kotor > 0 ? 4 : 0,
-                        Math.round((item.kotor / chartMaxValue) * 100)
+                      const tunaiPct = Math.max(
+                        item.tunai > 0 ? 4 : 0,
+                        Math.round((item.tunai / chartMaxValue) * 100)
+                      );
+                      const qrisPct = Math.max(
+                        item.qris > 0 ? 4 : 0,
+                        Math.round((item.qris / chartMaxValue) * 100)
                       );
                       const expPct = Math.max(
                         item.pengeluaran > 0 ? 4 : 0,
@@ -1183,19 +1326,23 @@ export default function App() {
                         <div
                           key={item.key}
                           className="flex-1 h-full flex flex-col items-center justify-end group"
-                          title={`${item.subLabel || item.label}\nKotor: ${formatRp(item.kotor)}\nPengeluaran: ${formatRp(item.pengeluaran)}\nBersih: ${formatRp(item.bersih)}`}
+                          title={`${item.subLabel || item.label}\nKotor: ${formatRp(item.kotor)} (Tunai: ${formatRp(item.tunai)} | QRIS: ${formatRp(item.qris)})\nPengeluaran: ${formatRp(item.pengeluaran)}\nBersih: ${formatRp(item.bersih)}`}
                         >
                           <div className="text-[10px] font-semibold text-slate-600 mb-1 whitespace-nowrap">
                             {formatShortRp(item.kotor)}
                           </div>
-                          <div className="w-full max-w-[44px] h-44 flex items-end justify-center gap-1">
+                          <div className="w-full max-w-[54px] h-44 flex items-end justify-center gap-0.5">
                             <div
-                              style={{ height: `${kotorPct}%` }}
-                              className="w-1/2 bg-emerald-600 hover:bg-emerald-700 rounded-t-sm transition-all"
+                              style={{ height: `${tunaiPct}%` }}
+                              className="w-1/3 bg-emerald-600 hover:bg-emerald-700 rounded-t-sm transition-all"
+                            />
+                            <div
+                              style={{ height: `${qrisPct}%` }}
+                              className="w-1/3 bg-sky-500 hover:bg-sky-600 rounded-t-sm transition-all"
                             />
                             <div
                               style={{ height: `${expPct}%` }}
-                              className="w-1/2 bg-rose-500 hover:bg-rose-600 rounded-t-sm transition-all"
+                              className="w-1/3 bg-rose-500 hover:bg-rose-600 rounded-t-sm transition-all"
                             />
                           </div>
                           <div className="mt-2 text-[11px] font-medium text-slate-700 whitespace-nowrap">
@@ -1236,20 +1383,42 @@ export default function App() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Pendapatan Kotor (Rp)</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Pendapatan Tunai (Rp)</label>
                   <input
                     type="number"
-                    value={dKotor}
-                    onChange={(e) => setDKotor(e.target.value)}
-                    placeholder="Contoh: 2500000"
+                    min="0"
+                    value={dTunai}
+                    onChange={(e) => setDTunai(e.target.value)}
+                    placeholder="Contoh: 1800000"
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl"
                     required
                   />
                 </div>
                 <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Pendapatan QRIS (Rp)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={dQris}
+                    onChange={(e) => setDQris(e.target.value)}
+                    placeholder="Contoh: 700000"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm flex justify-between items-center">
+                <span className="text-slate-600 font-medium">Total Pendapatan Kotor (Tunai + QRIS):</span>
+                <span className="font-bold text-emerald-700">
+                  {formatRp((Number(dTunai) || 0) + (Number(dQris) || 0))}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Modal Hari Ini (Rp)</label>
                   <input
                     type="number"
+                    min="0"
                     value={dModal}
                     onChange={(e) => setDModal(e.target.value)}
                     placeholder="Contoh: 1200000"
@@ -1261,6 +1430,7 @@ export default function App() {
                   <label className="block text-sm font-medium text-slate-700 mb-1">Uang Bensin (Rp)</label>
                   <input
                     type="number"
+                    min="0"
                     value={dBensin}
                     onChange={(e) => setDBensin(e.target.value)}
                     placeholder="Contoh: 50000"
@@ -1271,6 +1441,7 @@ export default function App() {
                   <label className="block text-sm font-medium text-slate-700 mb-1">Pengeluaran Lain-lain (Rp)</label>
                   <input
                     type="number"
+                    min="0"
                     value={dLain}
                     onChange={(e) => setDLain(e.target.value)}
                     placeholder="Contoh: 40000"
@@ -1291,7 +1462,13 @@ export default function App() {
               <div className="p-3 bg-emerald-50 rounded-xl text-sm flex justify-between items-center">
                 <span className="text-emerald-800 font-medium">Estimasi Bersih Harian:</span>
                 <span className="font-bold text-emerald-700">
-                  {formatRp((Number(dKotor) || 0) - (Number(dModal) || 0) - (Number(dBensin) || 0) - (Number(dLain) || 0))}
+                  {formatRp(
+                    (Number(dTunai) || 0) +
+                      (Number(dQris) || 0) -
+                      (Number(dModal) || 0) -
+                      (Number(dBensin) || 0) -
+                      (Number(dLain) || 0)
+                  )}
                 </span>
               </div>
               <button
@@ -1334,31 +1511,45 @@ export default function App() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Pendapatan Kotor (Rp)</label>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Pendapatan Tunai (Rp)</label>
                       <input
                         type="number"
-                        value={editDKotor}
-                        onChange={(e) => setEditDKotor(e.target.value)}
+                        min="0"
+                        value={editDTunai}
+                        onChange={(e) => setEditDTunai(e.target.value)}
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
                         required
                       />
                     </div>
                     <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Pendapatan QRIS (Rp)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={editDQris}
+                        onChange={(e) => setEditDQris(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">Modal (Rp)</label>
                       <input
                         type="number"
+                        min="0"
                         value={editDModal}
                         onChange={(e) => setEditDModal(e.target.value)}
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
                         required
                       />
                     </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">Bensin (Rp)</label>
                       <input
                         type="number"
+                        min="0"
                         value={editDBensin}
                         onChange={(e) => setEditDBensin(e.target.value)}
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
@@ -1368,6 +1559,7 @@ export default function App() {
                       <label className="block text-xs font-medium text-slate-600 mb-1">Lain-lain (Rp)</label>
                       <input
                         type="number"
+                        min="0"
                         value={editDLain}
                         onChange={(e) => setEditDLain(e.target.value)}
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
@@ -1384,15 +1576,21 @@ export default function App() {
                       />
                     </div>
                   </div>
-                  <div className="p-2.5 bg-white rounded-xl border border-emerald-200 text-xs flex justify-between items-center">
-                    <span className="text-slate-600 font-medium">Pendapatan Bersih Baru:</span>
-                    <span className="font-bold text-emerald-700 text-sm">
-                      {formatRp(
-                        (Number(editDKotor) || 0) -
-                          (Number(editDModal) || 0) -
-                          (Number(editDBensin) || 0) -
-                          (Number(editDLain) || 0)
-                      )}
+                  <div className="p-2.5 bg-white rounded-xl border border-emerald-200 text-xs flex flex-wrap justify-between items-center gap-2">
+                    <span className="text-slate-600 font-medium">
+                      Kotor Baru: <strong className="text-emerald-700">{formatRp((Number(editDTunai) || 0) + (Number(editDQris) || 0))}</strong>
+                    </span>
+                    <span className="text-slate-600 font-medium">
+                      Bersih Baru:{' '}
+                      <strong className="text-emerald-700 text-sm">
+                        {formatRp(
+                          (Number(editDTunai) || 0) +
+                            (Number(editDQris) || 0) -
+                            (Number(editDModal) || 0) -
+                            (Number(editDBensin) || 0) -
+                            (Number(editDLain) || 0)
+                        )}
+                      </strong>
                     </span>
                   </div>
                   <div className="flex gap-2">
@@ -1415,17 +1613,32 @@ export default function App() {
             )}
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-bold text-slate-800">Riwayat Laporan Harian</h2>
-                {currentUser.role === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={handleExportDailyExcel}
-                    className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition shadow-sm"
-                  >
-                    <Download size={16} /> Export ke Excel
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentUser.role === 'admin' && (
+                    <>
+                      <select
+                        value={dailyWartegFilter}
+                        onChange={(e) => setDailyWartegFilter(e.target.value)}
+                        aria-label="Filter Nama Warteg"
+                        className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"
+                      >
+                        <option value="ALL">Semua Nama Warteg</option>
+                        {allowedWartegs.map((w) => (
+                          <option key={w.username} value={w.username}>{w.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleExportDailyExcel}
+                        className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition shadow-sm"
+                      >
+                        <Download size={16} /> Export ke Excel
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -1433,6 +1646,8 @@ export default function App() {
                     <tr>
                       <th className="p-3">Tanggal</th>
                       <th className="p-3">Warteg</th>
+                      <th className="p-3">Tunai</th>
+                      <th className="p-3">QRIS</th>
                       <th className="p-3">Kotor</th>
                       <th className="p-3">Modal</th>
                       <th className="p-3">Bensin</th>
@@ -1443,33 +1658,38 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredDaily.map((r) => (
-                      <tr key={r.id} className="hover:bg-slate-50">
-                        <td className="p-3 whitespace-nowrap">{r.date}</td>
-                        <td className="p-3 font-medium">{r.wartegName}</td>
-                        <td className="p-3 text-emerald-700">{formatRp(r.pendapatanKotor)}</td>
-                        <td className="p-3">{formatRp(r.modal)}</td>
-                        <td className="p-3">{formatRp(r.bensin)}</td>
-                        <td className="p-3 text-amber-600">{formatRp(r.pengeluaranLain)}</td>
-                        <td className="p-3 text-slate-500 text-xs">{r.catatanLain || '-'}</td>
-                        <td className="p-3 font-bold text-emerald-700">{formatRp(r.pendapatanBersih)}</td>
-                        {currentUser.role === 'admin' && (
-                          <td className="p-3">
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditDaily(r)}
-                              className="text-emerald-600 hover:text-emerald-800 p-1"
-                              title="Edit laporan harian"
-                            >
-                              <Pencil size={16} />
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
+                    {filteredDaily.map((r) => {
+                      const { tunai, qris, totalKotor } = getReportTunaiQris(r);
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="p-3 whitespace-nowrap">{r.date}</td>
+                          <td className="p-3 font-medium">{r.wartegName}</td>
+                          <td className="p-3 whitespace-nowrap">{formatRp(tunai)}</td>
+                          <td className="p-3 text-sky-700 whitespace-nowrap">{formatRp(qris)}</td>
+                          <td className="p-3 text-emerald-700 font-semibold whitespace-nowrap">{formatRp(totalKotor)}</td>
+                          <td className="p-3 whitespace-nowrap">{formatRp(r.modal)}</td>
+                          <td className="p-3 whitespace-nowrap">{formatRp(r.bensin)}</td>
+                          <td className="p-3 text-amber-600 whitespace-nowrap">{formatRp(r.pengeluaranLain)}</td>
+                          <td className="p-3 text-slate-500 text-xs">{r.catatanLain || '-'}</td>
+                          <td className="p-3 font-bold text-emerald-700 whitespace-nowrap">{formatRp(r.pendapatanBersih)}</td>
+                          {currentUser.role === 'admin' && (
+                            <td className="p-3">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditDaily(r)}
+                                className="text-emerald-600 hover:text-emerald-800 p-1"
+                                title="Edit laporan harian"
+                              >
+                                <Pencil size={16} />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                     {filteredDaily.length === 0 && (
                       <tr>
-                        <td colSpan={currentUser.role === 'admin' ? 9 : 8} className="p-6 text-center text-slate-400">
+                        <td colSpan={currentUser.role === 'admin' ? 11 : 10} className="p-6 text-center text-slate-400">
                           Belum ada laporan harian.
                         </td>
                       </tr>
