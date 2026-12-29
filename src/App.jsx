@@ -5,6 +5,7 @@ import {
   collection,
   doc,
   setDoc,
+  updateDoc,
   addDoc,
   onSnapshot,
   query,
@@ -20,6 +21,8 @@ import {
   LogOut,
   Plus,
   Trash2,
+  Pencil,
+  X,
   Camera,
   Calendar,
   Wallet,
@@ -294,6 +297,48 @@ export default function App() {
   const [newPhone, setNewPhone] = useState('');
   const [newRekan, setNewRekan] = useState('');
 
+  // State untuk edit akun yang sudah ada
+  const [editingUser, setEditingUser] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editRekan, setEditRekan] = useState('');
+
+  const handleStartEdit = (user) => {
+    setEditingUser(user);
+    setEditName(user.name || '');
+    setEditPassword(user.password || '');
+    setEditPhone(user.phone || '');
+    setEditRekan(user.rekanUsername || '');
+  };
+
+  const handleUpdateUser = async (e) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (!editName.trim() || !editPassword.trim()) {
+      return alert('Nama dan password tidak boleh kosong.');
+    }
+
+    const payload = {
+      name: editName.trim(),
+      password: editPassword.trim(),
+      phone: editPhone.trim(),
+      ...(editingUser.role === 'warteg' ? { rekanUsername: editRekan } : {})
+    };
+
+    await updateDoc(doc(db, 'users', editingUser.username), payload);
+
+    if (currentUser?.username === editingUser.username) {
+      const updatedSession = { ...currentUser, ...payload };
+      setCurrentUser(updatedSession);
+      localStorage.setItem('wartegkita_user', JSON.stringify(updatedSession));
+    }
+
+    const targetUsername = editingUser.username;
+    setEditingUser(null);
+    alert(`Perubahan akun ${targetUsername} berhasil disimpan!`);
+  };
+
   const handleAddUser = async (e) => {
     e.preventDefault();
     const uname = newUsername.trim().toLowerCase().replace(/\s+/g, '');
@@ -313,6 +358,7 @@ export default function App() {
   const handleDeleteUser = async (uname) => {
     if (uname === 'adminpusat') return;
     if (window.confirm(`Hapus akun "${uname}"?`)) {
+      if (editingUser?.username === uname) setEditingUser(null);
       await deleteDoc(doc(db, 'users', uname));
     }
   };
@@ -754,6 +800,89 @@ export default function App() {
 
         {activeTab === 'akun' && currentUser.role === 'admin' && (
           <div className="space-y-6">
+            {editingUser && (
+              <div className="bg-emerald-50/70 p-5 rounded-2xl border border-emerald-200 shadow-sm max-w-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-base font-bold text-slate-800">
+                    Edit Akun: <span className="font-mono text-emerald-700">{editingUser.username}</span> ({editingUser.role.toUpperCase()})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    className="text-slate-500 hover:text-slate-700 p-1"
+                    title="Tutup edit"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <form onSubmit={handleUpdateUser} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Nama</label>
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Password Baru</label>
+                      <input
+                        type="text"
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        placeholder="Masukkan password baru"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Nomor Telepon</label>
+                    <input
+                      type="text"
+                      value={editPhone}
+                      onChange={(e) => setEditPhone(e.target.value)}
+                      placeholder="Nomor Telepon"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                    />
+                  </div>
+                  {editingUser.role === 'warteg' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Rekan Bisnis</label>
+                      <select
+                        value={editRekan}
+                        onChange={(e) => setEditRekan(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      >
+                        <option value="">Pilih Rekan Bisnis (Opsional)</option>
+                        {users.filter((u) => u.role === 'rekan').map((r) => (
+                          <option key={r.username} value={r.username}>{r.name} ({r.username})</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm"
+                    >
+                      Simpan Perubahan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUser(null)}
+                      className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium rounded-xl text-sm"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm max-w-xl">
               <h2 className="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
                 <Plus size={18} className="text-emerald-600" /> Buat Akun Rekan / Warteg Baru
@@ -843,15 +972,26 @@ export default function App() {
                         <td className="p-3">{u.phone || '-'}</td>
                         <td className="p-3">{u.rekanUsername || '-'}</td>
                         <td className="p-3">
-                          {u.username !== 'adminpusat' && (
+                          <div className="flex items-center gap-2">
                             <button
-                              onClick={() => handleDeleteUser(u.username)}
-                              className="text-red-500 hover:text-red-700"
-                              title="Hapus akun"
+                              type="button"
+                              onClick={() => handleStartEdit(u)}
+                              className="text-emerald-600 hover:text-emerald-800 p-1"
+                              title="Edit akun / ganti password"
                             >
-                              <Trash2 size={16} />
+                              <Pencil size={16} />
                             </button>
-                          )}
+                            {u.username !== 'adminpusat' && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteUser(u.username)}
+                                className="text-red-500 hover:text-red-700 p-1"
+                                title="Hapus akun"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
