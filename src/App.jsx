@@ -11,7 +11,8 @@ import {
   query,
   orderBy,
   getDocs,
-  deleteDoc
+  deleteDoc,
+  where
 } from 'firebase/firestore';
 import {
   Store,
@@ -183,6 +184,23 @@ export default function App() {
   const [chartGranularity, setChartGranularity] = useState('hari');
   const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
 
+  // State edit Laporan Harian (Admin)
+  const [editingDaily, setEditingDaily] = useState(null);
+  const [editDDate, setEditDDate] = useState('');
+  const [editDKotor, setEditDKotor] = useState('');
+  const [editDModal, setEditDModal] = useState('');
+  const [editDBensin, setEditDBensin] = useState('');
+  const [editDLain, setEditDLain] = useState('');
+  const [editDCatatanLain, setEditDCatatanLain] = useState('');
+
+  // State edit Biaya Operasional (Admin)
+  const [editingOp, setEditingOp] = useState(null);
+  const [editOpWarteg, setEditOpWarteg] = useState('');
+  const [editOpDate, setEditOpDate] = useState('');
+  const [editOpCategory, setEditOpCategory] = useState('Listrik');
+  const [editOpAmount, setEditOpAmount] = useState('');
+  const [editOpNote, setEditOpNote] = useState('');
+
   useEffect(() => {
     const seedIfEmpty = async () => {
       const snap = await getDocs(collection(db, 'users'));
@@ -274,6 +292,8 @@ export default function App() {
     localStorage.removeItem('wartegkita_user');
     setLoginUsername('');
     setLoginPassword('');
+    setEditingDaily(null);
+    setEditingOp(null);
   };
 
   const allowedWartegs = useMemo(() => {
@@ -292,6 +312,43 @@ export default function App() {
     () => dailyReports.filter((r) => allowedUsernames.includes(r.wartegUsername)),
     [dailyReports, allowedUsernames]
   );
+
+  const handleStartEditDaily = (report) => {
+    if (currentUser?.role !== 'admin') return;
+    setEditingDaily(report);
+    setEditDDate(report.date || todayStr());
+    setEditDKotor(String(report.pendapatanKotor ?? 0));
+    setEditDModal(String(report.modal ?? 0));
+    setEditDBensin(String(report.bensin ?? 0));
+    setEditDLain(String(report.pengeluaranLain ?? 0));
+    setEditDCatatanLain(report.catatanLain || '');
+  };
+
+  const handleUpdateDaily = async (e) => {
+    e.preventDefault();
+    if (!editingDaily || currentUser?.role !== 'admin') return;
+
+    const kotor = Number(editDKotor) || 0;
+    const modal = Number(editDModal) || 0;
+    const bensin = Number(editDBensin) || 0;
+    const lain = Number(editDLain) || 0;
+    const bersih = kotor - modal - bensin - lain;
+
+    await updateDoc(doc(db, 'daily_reports', editingDaily.id), {
+      date: editDDate,
+      pendapatanKotor: kotor,
+      modal,
+      bensin,
+      pengeluaranLain: lain,
+      catatanLain: editDCatatanLain.trim(),
+      pendapatanBersih: bersih,
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser.name
+    });
+
+    setEditingDaily(null);
+    alert('Laporan harian berhasil diperbarui!');
+  };
 
   const handleExportDailyExcel = () => {
     if (currentUser?.role !== 'admin') return;
@@ -348,6 +405,37 @@ export default function App() {
     [opExpenses, allowedUsernames]
   );
 
+  const handleStartEditOp = (exp) => {
+    if (currentUser?.role !== 'admin') return;
+    setEditingOp(exp);
+    setEditOpWarteg(exp.wartegUsername || '');
+    setEditOpDate(exp.date || todayStr());
+    setEditOpCategory(exp.category || 'Listrik');
+    setEditOpAmount(String(exp.amount ?? 0));
+    setEditOpNote(exp.note || '');
+  };
+
+  const handleUpdateOp = async (e) => {
+    e.preventDefault();
+    if (!editingOp || currentUser?.role !== 'admin') return;
+    const target = users.find((u) => u.username === editOpWarteg);
+    if (!target) return alert('Pilih cabang warteg dulu');
+
+    await updateDoc(doc(db, 'operational_expenses', editingOp.id), {
+      wartegUsername: target.username,
+      wartegName: target.name,
+      date: editOpDate,
+      category: editOpCategory,
+      amount: Math.max(0, Number(editOpAmount) || 0),
+      note: editOpNote.trim(),
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser.name
+    });
+
+    setEditingOp(null);
+    alert('Biaya operasional berhasil diperbarui!');
+  };
+
   const filteredIssues = useMemo(
     () => issues.filter((i) => allowedUsernames.includes(i.wartegUsername)),
     [issues, allowedUsernames]
@@ -397,9 +485,10 @@ export default function App() {
     const totalModal = periodDaily.reduce((s, r) => s + Number(r.modal || 0), 0);
     const totalBensin = periodDaily.reduce((s, r) => s + Number(r.bensin || 0), 0);
     const totalLain = periodDaily.reduce((s, r) => s + Number(r.pengeluaranLain || 0), 0);
+    // Hindari penghitungan ganda: biaya perbaikan terkonfirmasi sudah dicatat ke Biaya Tak Terduga di operational_expenses
     const totalOp = periodOp.reduce((s, e) => s + Number(e.amount || 0), 0);
     const totalPerbaikan = periodConfirmedRepair.reduce((s, i) => s + Number(i.repairCost || 0), 0);
-    const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp - totalPerbaikan;
+    const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp;
 
     return {
       totalKotor,
@@ -490,14 +579,6 @@ export default function App() {
       b.pengeluaran += Number(e.amount || 0);
     }
 
-    for (const i of filteredIssues) {
-      if (i.status !== 'confirmed') continue;
-      const info = getBucketInfo(i.confirmedAt || i.createdAt);
-      if (!info) continue;
-      const b = ensureBucket(info.key, info.label, info.subLabel);
-      b.pengeluaran += Number(i.repairCost || 0);
-    }
-
     let list = Array.from(buckets.values()).map((item) => ({
       ...item,
       bersih: item.kotor - item.pengeluaran
@@ -528,7 +609,7 @@ export default function App() {
     }
 
     return list;
-  }, [filteredDaily, filteredOp, filteredIssues, chartGranularity, chartYear]);
+  }, [filteredDaily, filteredOp, chartGranularity, chartYear]);
 
   const chartMaxValue = useMemo(() => {
     const maxVal = chartSeries.reduce(
@@ -639,20 +720,65 @@ export default function App() {
     setConfirmNote(issue.resolutionNote || '');
   };
 
+  const syncIssueCostToUnexpectedExpense = async (issue, cost, note, confirmedAtIso) => {
+    const existingSnap = await getDocs(
+      query(collection(db, 'operational_expenses'), where('sourceIssueId', '==', issue.id))
+    );
+    const expenseDate = toIsoDateLocal(parseDateOnly(confirmedAtIso) || new Date());
+    const composedNote = note.trim()
+      ? `Masalah "${issue.title}" - ${note.trim()}`
+      : `Biaya masalah: ${issue.title}`;
+
+    if (cost > 0) {
+      const payload = {
+        date: expenseDate,
+        wartegUsername: issue.wartegUsername,
+        wartegName: issue.wartegName,
+        category: 'Biaya Tak Terduga',
+        amount: cost,
+        note: composedNote,
+        sourceIssueId: issue.id,
+        updatedAt: new Date().toISOString()
+      };
+
+      if (!existingSnap.empty) {
+        await updateDoc(doc(db, 'operational_expenses', existingSnap.docs[0].id), payload);
+      } else {
+        await addDoc(collection(db, 'operational_expenses'), {
+          ...payload,
+          createdAt: new Date().toISOString()
+        });
+      }
+    } else if (!existingSnap.empty) {
+      for (const d of existingSnap.docs) {
+        await deleteDoc(doc(db, 'operational_expenses', d.id));
+      }
+    }
+  };
+
   const handleSubmitConfirmIssue = async (e, issue) => {
     e.preventDefault();
     const cost = Math.max(0, Number(confirmRepairCost) || 0);
+    const confirmedAtIso = issue.confirmedAt || new Date().toISOString();
+
     await updateDoc(doc(db, 'issues', issue.id), {
       status: 'confirmed',
       repairCost: cost,
       resolutionNote: confirmNote.trim(),
       confirmedBy: `${currentUser.name} (${currentUser.role.toUpperCase()})`,
-      confirmedAt: issue.confirmedAt || new Date().toISOString()
+      confirmedAt: confirmedAtIso
     });
+
+    await syncIssueCostToUnexpectedExpense(issue, cost, confirmNote, confirmedAtIso);
+
     setConfirmingIssueId(null);
     setConfirmRepairCost('');
     setConfirmNote('');
-    alert('Laporan masalah berhasil dikonfirmasi!');
+    alert(
+      cost > 0
+        ? 'Laporan masalah dikonfirmasi dan biaya masuk ke Biaya Operasional (Biaya Tak Terduga)!'
+        : 'Laporan masalah berhasil dikonfirmasi!'
+    );
   };
 
   const [newRole, setNewRole] = useState('warteg');
@@ -966,7 +1092,7 @@ export default function App() {
                 </p>
               </div>
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-xs text-slate-500">Biaya Operasional (Listrik/Sewa)</p>
+                <p className="text-xs text-slate-500">Biaya Operasional (Listrik/Sewa/Tak Terduga)</p>
                 <p className="text-xl font-bold text-rose-600 mt-1">{formatRp(summaryByPeriod.totalOp)}</p>
               </div>
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
@@ -1032,7 +1158,7 @@ export default function App() {
                   <span className="w-3 h-3 rounded-sm bg-emerald-600 inline-block" /> Pendapatan Kotor
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-sm bg-rose-500 inline-block" /> Total Pengeluaran (Modal+Bensin+Lain+Op+Perbaikan)
+                  <span className="w-3 h-3 rounded-sm bg-rose-500 inline-block" /> Total Pengeluaran (Modal+Bensin+Lain+Operasional)
                 </span>
               </div>
 
@@ -1179,58 +1305,265 @@ export default function App() {
         )}
 
         {activeTab === 'laporan_harian' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-800">Riwayat Laporan Harian</h2>
-              {currentUser.role === 'admin' && (
-                <button
-                  type="button"
-                  onClick={handleExportDailyExcel}
-                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition shadow-sm"
-                >
-                  <Download size={16} /> Export ke Excel
-                </button>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-slate-600 font-semibold border-b">
-                  <tr>
-                    <th className="p-3">Tanggal</th>
-                    <th className="p-3">Warteg</th>
-                    <th className="p-3">Kotor</th>
-                    <th className="p-3">Modal</th>
-                    <th className="p-3">Bensin</th>
-                    <th className="p-3">Lain-lain</th>
-                    <th className="p-3">Catatan</th>
-                    <th className="p-3">Bersih</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredDaily.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-50">
-                      <td className="p-3 whitespace-nowrap">{r.date}</td>
-                      <td className="p-3 font-medium">{r.wartegName}</td>
-                      <td className="p-3 text-emerald-700">{formatRp(r.pendapatanKotor)}</td>
-                      <td className="p-3">{formatRp(r.modal)}</td>
-                      <td className="p-3">{formatRp(r.bensin)}</td>
-                      <td className="p-3 text-amber-600">{formatRp(r.pengeluaranLain)}</td>
-                      <td className="p-3 text-slate-500 text-xs">{r.catatanLain || '-'}</td>
-                      <td className="p-3 font-bold text-emerald-700">{formatRp(r.pendapatanBersih)}</td>
+          <div className="space-y-4">
+            {currentUser.role === 'admin' && editingDaily && (
+              <div className="bg-emerald-50/80 p-5 rounded-2xl border border-emerald-200 shadow-sm max-w-2xl">
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-base font-bold text-slate-800">
+                    Edit Laporan Harian — <span className="text-emerald-700">{editingDaily.wartegName}</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingDaily(null)}
+                    className="text-slate-500 hover:text-slate-700 p-1"
+                    title="Tutup form edit"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <form onSubmit={handleUpdateDaily} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Tanggal</label>
+                      <input
+                        type="date"
+                        value={editDDate}
+                        onChange={(e) => setEditDDate(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Pendapatan Kotor (Rp)</label>
+                      <input
+                        type="number"
+                        value={editDKotor}
+                        onChange={(e) => setEditDKotor(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Modal (Rp)</label>
+                      <input
+                        type="number"
+                        value={editDModal}
+                        onChange={(e) => setEditDModal(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Bensin (Rp)</label>
+                      <input
+                        type="number"
+                        value={editDBensin}
+                        onChange={(e) => setEditDBensin(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Lain-lain (Rp)</label>
+                      <input
+                        type="number"
+                        value={editDLain}
+                        onChange={(e) => setEditDLain(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Catatan</label>
+                      <input
+                        type="text"
+                        value={editDCatatanLain}
+                        onChange={(e) => setEditDCatatanLain(e.target.value)}
+                        placeholder="Catatan pengeluaran lain-lain"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="p-2.5 bg-white rounded-xl border border-emerald-200 text-xs flex justify-between items-center">
+                    <span className="text-slate-600 font-medium">Pendapatan Bersih Baru:</span>
+                    <span className="font-bold text-emerald-700 text-sm">
+                      {formatRp(
+                        (Number(editDKotor) || 0) -
+                          (Number(editDModal) || 0) -
+                          (Number(editDBensin) || 0) -
+                          (Number(editDLain) || 0)
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm"
+                    >
+                      Simpan Perubahan Laporan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDaily(null)}
+                      className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium rounded-xl text-sm"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-800">Riwayat Laporan Harian</h2>
+                {currentUser.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={handleExportDailyExcel}
+                    className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition shadow-sm"
+                  >
+                    <Download size={16} /> Export ke Excel
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b">
+                    <tr>
+                      <th className="p-3">Tanggal</th>
+                      <th className="p-3">Warteg</th>
+                      <th className="p-3">Kotor</th>
+                      <th className="p-3">Modal</th>
+                      <th className="p-3">Bensin</th>
+                      <th className="p-3">Lain-lain</th>
+                      <th className="p-3">Catatan</th>
+                      <th className="p-3">Bersih</th>
+                      {currentUser.role === 'admin' && <th className="p-3">Aksi</th>}
                     </tr>
-                  ))}
-                  {filteredDaily.length === 0 && (
-                    <tr><td colSpan="8" className="p-6 text-center text-slate-400">Belum ada laporan harian.</td></tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredDaily.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50">
+                        <td className="p-3 whitespace-nowrap">{r.date}</td>
+                        <td className="p-3 font-medium">{r.wartegName}</td>
+                        <td className="p-3 text-emerald-700">{formatRp(r.pendapatanKotor)}</td>
+                        <td className="p-3">{formatRp(r.modal)}</td>
+                        <td className="p-3">{formatRp(r.bensin)}</td>
+                        <td className="p-3 text-amber-600">{formatRp(r.pengeluaranLain)}</td>
+                        <td className="p-3 text-slate-500 text-xs">{r.catatanLain || '-'}</td>
+                        <td className="p-3 font-bold text-emerald-700">{formatRp(r.pendapatanBersih)}</td>
+                        {currentUser.role === 'admin' && (
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditDaily(r)}
+                              className="text-emerald-600 hover:text-emerald-800 p-1"
+                              title="Edit laporan harian"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    {filteredDaily.length === 0 && (
+                      <tr>
+                        <td colSpan={currentUser.role === 'admin' ? 9 : 8} className="p-6 text-center text-slate-400">
+                          Belum ada laporan harian.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
 
         {activeTab === 'biaya_op' && (
           <div className="space-y-6">
-            {currentUser.role === 'admin' && (
+            {currentUser.role === 'admin' && editingOp && (
+              <div className="bg-emerald-50/80 p-5 rounded-2xl border border-emerald-200 shadow-sm max-w-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-base font-bold text-slate-800">Edit Biaya Operasional (Admin)</h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingOp(null)}
+                    className="text-slate-500 hover:text-slate-700 p-1"
+                    title="Tutup form edit"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <form onSubmit={handleUpdateOp} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <select
+                      value={editOpWarteg}
+                      onChange={(e) => setEditOpWarteg(e.target.value)}
+                      className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      required
+                    >
+                      <option value="">Pilih Cabang Warteg</option>
+                      {allowedWartegs.map((w) => (
+                        <option key={w.username} value={w.username}>{w.name}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={editOpDate}
+                      onChange={(e) => setEditOpDate(e.target.value)}
+                      className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      required
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <select
+                      value={editOpCategory}
+                      onChange={(e) => setEditOpCategory(e.target.value)}
+                      className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                    >
+                      <option>Listrik</option>
+                      <option>Sewa Tempat</option>
+                      <option>Biaya Tak Terduga</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editOpAmount}
+                      onChange={(e) => setEditOpAmount(e.target.value)}
+                      placeholder="Nominal (Rp)"
+                      className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                      required
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={editOpNote}
+                    onChange={(e) => setEditOpNote(e.target.value)}
+                    placeholder="Keterangan singkat..."
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm"
+                    >
+                      Simpan Perubahan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingOp(null)}
+                      className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium rounded-xl text-sm"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {currentUser.role === 'admin' && !editingOp && (
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm max-w-xl">
                 <h2 className="text-base font-bold text-slate-800 mb-3">Input Biaya Operasional (Admin)</h2>
                 <form onSubmit={handleSaveOp} className="space-y-3">
@@ -1300,16 +1633,29 @@ export default function App() {
                       <th className="p-3">Kategori</th>
                       <th className="p-3">Nominal</th>
                       <th className="p-3">Keterangan</th>
+                      {currentUser.role === 'admin' && <th className="p-3">Aksi</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredOp.map((e) => (
                       <tr key={e.id}>
-                        <td className="p-3">{e.date}</td>
+                        <td className="p-3 whitespace-nowrap">{e.date}</td>
                         <td className="p-3 font-medium">{e.wartegName}</td>
                         <td className="p-3">{e.category}</td>
-                        <td className="p-3 font-bold text-rose-600">{formatRp(e.amount)}</td>
+                        <td className="p-3 font-bold text-rose-600 whitespace-nowrap">{formatRp(e.amount)}</td>
                         <td className="p-3 text-slate-500">{e.note || '-'}</td>
+                        {currentUser.role === 'admin' && (
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditOp(e)}
+                              className="text-emerald-600 hover:text-emerald-800 p-1"
+                              title="Edit biaya operasional"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -1400,6 +1746,11 @@ export default function App() {
                         <p className="font-semibold text-slate-700">
                           Biaya Perbaikan: <span className="text-orange-600">{formatRp(i.repairCost || 0)}</span>
                         </p>
+                        {Number(i.repairCost || 0) > 0 && (
+                          <p className="text-emerald-700 font-medium">
+                            Tercatat otomatis di Biaya Operasional (Biaya Tak Terduga)
+                          </p>
+                        )}
                         {i.resolutionNote && (
                           <p className="text-slate-600">Catatan: {i.resolutionNote}</p>
                         )}
@@ -1426,7 +1777,7 @@ export default function App() {
                       >
                         <div>
                           <label className="block text-xs font-medium text-slate-700 mb-1">
-                            Biaya Perbaikan (Rp) — kosongkan/0 jika tidak ada biaya
+                            Biaya Perbaikan (Rp) — jika lebih dari 0 akan masuk ke Biaya Tak Terduga
                           </label>
                           <input
                             type="number"
