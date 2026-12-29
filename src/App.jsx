@@ -28,7 +28,8 @@ import {
   Wallet,
   Receipt,
   CheckCircle2,
-  FileText
+  FileText,
+  BarChart3
 } from 'lucide-react';
 
 const firebaseConfig = {
@@ -53,18 +54,18 @@ const INITIAL_USERS = [
 ];
 
 const MONTHS = [
-  { value: 0, label: 'Januari' },
-  { value: 1, label: 'Februari' },
-  { value: 2, label: 'Maret' },
-  { value: 3, label: 'April' },
-  { value: 4, label: 'Mei' },
-  { value: 5, label: 'Juni' },
-  { value: 6, label: 'Juli' },
-  { value: 7, label: 'Agustus' },
-  { value: 8, label: 'September' },
-  { value: 9, label: 'Oktober' },
-  { value: 10, label: 'November' },
-  { value: 11, label: 'Desember' },
+  { value: 0, label: 'Januari', short: 'Jan' },
+  { value: 1, label: 'Februari', short: 'Feb' },
+  { value: 2, label: 'Maret', short: 'Mar' },
+  { value: 3, label: 'April', short: 'Apr' },
+  { value: 4, label: 'Mei', short: 'Mei' },
+  { value: 5, label: 'Juni', short: 'Jun' },
+  { value: 6, label: 'Juli', short: 'Jul' },
+  { value: 7, label: 'Agustus', short: 'Agu' },
+  { value: 8, label: 'September', short: 'Sep' },
+  { value: 9, label: 'Oktober', short: 'Okt' },
+  { value: 10, label: 'November', short: 'Nov' },
+  { value: 11, label: 'Desember', short: 'Des' },
 ];
 
 const getWartegRekanList = (warteg) => {
@@ -85,12 +86,29 @@ const formatRp = (num) => {
   }).format(Number(num) || 0);
 };
 
-const todayStr = () => new Date().toISOString().split('T')[0];
+const formatShortRp = (num) => {
+  const n = Number(num) || 0;
+  const abs = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}M`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}jt`;
+  if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}rb`;
+  return `${sign}${abs}`;
+};
+
+const toIsoDateLocal = (dateObj) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const todayStr = () => toIsoDateLocal(new Date());
 
 const daysAgoStr = (days) => {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().split('T')[0];
+  return toIsoDateLocal(d);
 };
 
 const parseDateOnly = (dateInput) => {
@@ -102,6 +120,14 @@ const parseDateOnly = (dateInput) => {
   }
   const fallback = new Date(dateInput);
   return Number.isNaN(fallback.getTime()) ? null : fallback;
+};
+
+const getWeekStartMonday = (dateObj) => {
+  const d = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate(), 12, 0, 0);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
 };
 
 const compressImage = (file, maxWidth = 800, quality = 0.6) =>
@@ -139,13 +165,16 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  // Filter Ringkasan Keuangan: mingguan (rentang tanggal), bulanan, tahunan
   const nowDate = new Date();
   const [periodMode, setPeriodMode] = useState('minggu');
   const [weekStart, setWeekStart] = useState(() => daysAgoStr(6));
   const [weekEnd, setWeekEnd] = useState(() => todayStr());
   const [selectedMonth, setSelectedMonth] = useState(() => nowDate.getMonth());
   const [selectedYear, setSelectedYear] = useState(() => nowDate.getFullYear());
+
+  // Granularitas grafik perbandingan: hari | minggu | bulan | tahun
+  const [chartGranularity, setChartGranularity] = useState('hari');
+  const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
 
   useEffect(() => {
     const seedIfEmpty = async () => {
@@ -326,6 +355,133 @@ export default function App() {
     };
   }, [filteredDaily, filteredOp, filteredIssues, periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
 
+  // Data grafik perbandingan (hari | minggu | bulan | tahun)
+  const chartSeries = useMemo(() => {
+    const buckets = new Map();
+
+    const ensureBucket = (key, label, subLabel = '') => {
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          key,
+          label,
+          subLabel,
+          kotor: 0,
+          pengeluaran: 0,
+          bersih: 0
+        });
+      }
+      return buckets.get(key);
+    };
+
+    const getBucketInfo = (dateInput) => {
+      const dt = parseDateOnly(dateInput);
+      if (!dt) return null;
+
+      if (chartGranularity === 'hari') {
+        const iso = toIsoDateLocal(dt);
+        return {
+          key: iso,
+          label: `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`,
+          subLabel: iso
+        };
+      }
+
+      if (chartGranularity === 'minggu') {
+        const mon = getWeekStartMonday(dt);
+        const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6, 12, 0, 0);
+        const key = toIsoDateLocal(mon);
+        return {
+          key,
+          label: `${String(mon.getDate()).padStart(2, '0')}/${String(mon.getMonth() + 1).padStart(2, '0')}`,
+          subLabel: `Pek ${toIsoDateLocal(mon)} s/d ${toIsoDateLocal(sun)}`
+        };
+      }
+
+      if (chartGranularity === 'bulan') {
+        if (dt.getFullYear() !== Number(chartYear)) return null;
+        const mIdx = dt.getMonth();
+        const mInfo = MONTHS[mIdx];
+        return {
+          key: `${chartYear}-${String(mIdx + 1).padStart(2, '0')}`,
+          label: mInfo?.short || `${mIdx + 1}`,
+          subLabel: `${mInfo?.label || ''} ${chartYear}`
+        };
+      }
+
+      const yr = dt.getFullYear();
+      return {
+        key: String(yr),
+        label: String(yr),
+        subLabel: `Tahun ${yr}`
+      };
+    };
+
+    for (const r of filteredDaily) {
+      const info = getBucketInfo(r.date);
+      if (!info) continue;
+      const b = ensureBucket(info.key, info.label, info.subLabel);
+      const kotor = Number(r.pendapatanKotor || 0);
+      const biayaHarian =
+        Number(r.modal || 0) + Number(r.bensin || 0) + Number(r.pengeluaranLain || 0);
+      b.kotor += kotor;
+      b.pengeluaran += biayaHarian;
+    }
+
+    for (const e of filteredOp) {
+      const info = getBucketInfo(e.date);
+      if (!info) continue;
+      const b = ensureBucket(info.key, info.label, info.subLabel);
+      b.pengeluaran += Number(e.amount || 0);
+    }
+
+    for (const i of filteredIssues) {
+      if (i.status !== 'confirmed') continue;
+      const info = getBucketInfo(i.confirmedAt || i.createdAt);
+      if (!info) continue;
+      const b = ensureBucket(info.key, info.label, info.subLabel);
+      b.pengeluaran += Number(i.repairCost || 0);
+    }
+
+    let list = Array.from(buckets.values()).map((item) => ({
+      ...item,
+      bersih: item.kotor - item.pengeluaran
+    }));
+
+    list.sort((a, b) => a.key.localeCompare(b.key));
+
+    if (chartGranularity === 'hari') {
+      list = list.slice(-14);
+    } else if (chartGranularity === 'minggu') {
+      list = list.slice(-10);
+    } else if (chartGranularity === 'bulan') {
+      const fullMonths = MONTHS.map((m) => {
+        const key = `${chartYear}-${String(m.value + 1).padStart(2, '0')}`;
+        const existing = buckets.get(key);
+        return (
+          existing || {
+            key,
+            label: m.short,
+            subLabel: `${m.label} ${chartYear}`,
+            kotor: 0,
+            pengeluaran: 0,
+            bersih: 0
+          }
+        );
+      });
+      list = fullMonths;
+    }
+
+    return list;
+  }, [filteredDaily, filteredOp, filteredIssues, chartGranularity, chartYear]);
+
+  const chartMaxValue = useMemo(() => {
+    const maxVal = chartSeries.reduce(
+      (max, item) => Math.max(max, item.kotor, item.pengeluaran, Math.abs(item.bersih)),
+      0
+    );
+    return maxVal > 0 ? maxVal : 1;
+  }, [chartSeries]);
+
   const [dDate, setDDate] = useState(todayStr());
   const [dKotor, setDKotor] = useState('');
   const [dModal, setDModal] = useState('');
@@ -385,7 +541,6 @@ export default function App() {
   const [issueDesc, setIssueDesc] = useState('');
   const [issuePhoto, setIssuePhoto] = useState('');
 
-  // State konfirmasi masalah untuk Admin & Rekan
   const [confirmingIssueId, setConfirmingIssueId] = useState(null);
   const [confirmRepairCost, setConfirmRepairCost] = useState('');
   const [confirmNote, setConfirmNote] = useState('');
@@ -639,7 +794,7 @@ export default function App() {
 
       <main className="max-w-6xl w-full mx-auto p-4 flex-1 space-y-6">
         {activeTab === 'dashboard' && currentUser.role !== 'warteg' && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold text-slate-800">Ringkasan Keuangan</h2>
@@ -766,6 +921,118 @@ export default function App() {
                 <p className="text-xs text-emerald-100">Estimasi Pendapatan Bersih — {periodLabelText}</p>
                 <p className="text-2xl font-bold mt-1">{formatRp(summaryByPeriod.totalBersih)}</p>
               </div>
+            </div>
+
+            {/* Grafik Perbandingan Harian, Mingguan, Bulanan, Tahunan */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                    <BarChart3 size={18} className="text-emerald-600" /> Grafik Perbandingan Kotor vs Pengeluaran
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Menampilkan data {currentUser.role === 'admin' ? 'seluruh cabang warteg' : 'cabang yang dipegang'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {chartGranularity === 'bulan' && (
+                    <select
+                      value={chartYear}
+                      onChange={(e) => setChartYear(Number(e.target.value))}
+                      className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-medium"
+                    >
+                      {availableYears.map((yr) => (
+                        <option key={yr} value={yr}>Tahun {yr}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="flex bg-slate-100 rounded-lg p-1 text-xs">
+                    {[
+                      { id: 'hari', label: 'Hari' },
+                      { id: 'minggu', label: 'Minggu' },
+                      { id: 'bulan', label: 'Bulan' },
+                      { id: 'tahun', label: 'Tahun' }
+                    ].map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setChartGranularity(g.id)}
+                        className={`px-2.5 py-1 rounded-md font-semibold transition ${
+                          chartGranularity === g.id
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-emerald-600 inline-block" /> Pendapatan Kotor
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-rose-500 inline-block" /> Total Pengeluaran (Modal+Bensin+Lain+Op+Perbaikan)
+                </span>
+              </div>
+
+              {chartSeries.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-400">
+                  Belum ada data transaksi untuk ditampilkan pada grafik.
+                </div>
+              ) : (
+                <div className="overflow-x-auto pb-2">
+                  <div className="min-w-[540px] h-64 flex items-end gap-3 pt-6 px-2 border-b border-slate-200">
+                    {chartSeries.map((item) => {
+                      const kotorPct = Math.max(
+                        item.kotor > 0 ? 4 : 0,
+                        Math.round((item.kotor / chartMaxValue) * 100)
+                      );
+                      const expPct = Math.max(
+                        item.pengeluaran > 0 ? 4 : 0,
+                        Math.round((item.pengeluaran / chartMaxValue) * 100)
+                      );
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="flex-1 h-full flex flex-col items-center justify-end group"
+                          title={`${item.subLabel || item.label}\nKotor: ${formatRp(item.kotor)}\nPengeluaran: ${formatRp(item.pengeluaran)}\nBersih: ${formatRp(item.bersih)}`}
+                        >
+                          <div className="text-[10px] font-semibold text-slate-600 mb-1 whitespace-nowrap">
+                            {formatShortRp(item.kotor)}
+                          </div>
+                          <div className="w-full max-w-[44px] h-44 flex items-end justify-center gap-1">
+                            <div
+                              style={{ height: `${kotorPct}%` }}
+                              className="w-1/2 bg-emerald-600 hover:bg-emerald-700 rounded-t-sm transition-all"
+                            />
+                            <div
+                              style={{ height: `${expPct}%` }}
+                              className="w-1/2 bg-rose-500 hover:bg-rose-600 rounded-t-sm transition-all"
+                            />
+                          </div>
+                          <div className="mt-2 text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                            {item.label}
+                          </div>
+                          <div
+                            className={`text-[10px] font-semibold whitespace-nowrap ${
+                              item.bersih >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {formatShortRp(item.bersih)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
