@@ -29,7 +29,8 @@ import {
   Receipt,
   CheckCircle2,
   FileText,
-  BarChart3
+  BarChart3,
+  Download
 } from 'lucide-react';
 
 const firebaseConfig = {
@@ -95,6 +96,13 @@ const formatShortRp = (num) => {
   if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}rb`;
   return `${sign}${abs}`;
 };
+
+const escapeHtml = (val) =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
 const toIsoDateLocal = (dateObj) => {
   const y = dateObj.getFullYear();
@@ -172,7 +180,6 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState(() => nowDate.getMonth());
   const [selectedYear, setSelectedYear] = useState(() => nowDate.getFullYear());
 
-  // Granularitas grafik perbandingan: hari | minggu | bulan | tahun
   const [chartGranularity, setChartGranularity] = useState('hari');
   const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
 
@@ -286,6 +293,56 @@ export default function App() {
     [dailyReports, allowedUsernames]
   );
 
+  const handleExportDailyExcel = () => {
+    if (currentUser?.role !== 'admin') return;
+
+    const headers = ['Tanggal', 'Warteg', 'Kotor', 'Modal', 'Bensin', 'Lain-lain', 'Catatan', 'Bersih'];
+    const rowsHtml = filteredDaily
+      .map(
+        (r) => `
+          <tr>
+            <td>${escapeHtml(r.date || '')}</td>
+            <td>${escapeHtml(r.wartegName || '')}</td>
+            <td>${Number(r.pendapatanKotor || 0)}</td>
+            <td>${Number(r.modal || 0)}</td>
+            <td>${Number(r.bensin || 0)}</td>
+            <td>${Number(r.pengeluaranLain || 0)}</td>
+            <td>${escapeHtml(r.catatanLain || '-')}</td>
+            <td>${Number(r.pendapatanBersih || 0)}</td>
+          </tr>
+        `
+      )
+      .join('');
+
+    const htmlTable = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+          <meta charset="UTF-8" />
+        </head>
+        <body>
+          <table border="1">
+            <thead>
+              <tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </body>
+      </html>
+    `;
+
+    const blob = new Blob(['\ufeff', htmlTable], {
+      type: 'application/vnd.ms-excel;charset=utf-8;'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `laporan-harian-wartegkita-${todayStr()}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   const filteredOp = useMemo(
     () => opExpenses.filter((e) => allowedUsernames.includes(e.wartegUsername)),
     [opExpenses, allowedUsernames]
@@ -355,7 +412,6 @@ export default function App() {
     };
   }, [filteredDaily, filteredOp, filteredIssues, periodMode, weekStart, weekEnd, selectedMonth, selectedYear]);
 
-  // Data grafik perbandingan (hari | minggu | bulan | tahun)
   const chartSeries = useMemo(() => {
     const buckets = new Map();
 
@@ -923,7 +979,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Grafik Perbandingan Harian, Mingguan, Bulanan, Tahunan */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1125,8 +1180,17 @@ export default function App() {
 
         {activeTab === 'laporan_harian' && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-200">
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-800">Riwayat Laporan Harian</h2>
+              {currentUser.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={handleExportDailyExcel}
+                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-sm font-semibold transition shadow-sm"
+                >
+                  <Download size={16} /> Export ke Excel
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
