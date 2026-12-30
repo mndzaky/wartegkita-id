@@ -47,67 +47,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-// Background login menggunakan SVG ilustrasi suasana WARTEG KITA yang tertanam langsung agar selalu tampil tanpa dependensi file eksternal
-const LOGIN_BG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600" width="1200" height="1600">
-  <defs>
-    <linearGradient id="wallGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f5f3eb"/>
-      <stop offset="100%" stop-color="#e5e1d3"/>
-    </linearGradient>
-    <linearGradient id="glassGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#d1fae5" stop-opacity="0.45"/>
-    </linearGradient>
-  </defs>
-  <rect width="1200" height="1600" fill="url(#wallGrad)"/>
-  <rect x="0" y="0" width="1200" height="220" fill="#14532d"/>
-  <rect x="0" y="195" width="1200" height="24" fill="#eab308"/>
-  <rect x="0" y="219" width="1200" height="14" fill="#15803d"/>
-  <rect x="330" y="340" width="540" height="105" rx="14" fill="#ffffff" stroke="#15803d" stroke-width="8"/>
-  <text x="600" y="408" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="52" font-weight="900" fill="#15803d" letter-spacing="3">WARTEG KITA</text>
-  <text x="600" y="434" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#ca8a04">RASA SELERA NUSANTARA</text>
-
-  <!-- Etalase Warteg -->
-  <rect x="520" y="540" width="610" height="460" rx="18" fill="url(#glassGrad)" stroke="#94a3b8" stroke-width="6"/>
-  <line x1="520" y1="690" x2="1130" y2="690" stroke="#94a3b8" stroke-width="5"/>
-  <line x1="520" y1="840" x2="1130" y2="840" stroke="#94a3b8" stroke-width="5"/>
-  <rect x="520" y="1000" width="610" height="130" fill="#1e293b"/>
-
-  <!-- Lauk di etalase -->
-  <ellipse cx="615" cy="655" rx="58" ry="22" fill="#b45309"/>
-  <ellipse cx="755" cy="655" rx="58" ry="22" fill="#dc2626"/>
-  <ellipse cx="895" cy="655" rx="58" ry="22" fill="#16a34a"/>
-  <ellipse cx="1035" cy="655" rx="58" ry="22" fill="#ea580c"/>
-
-  <ellipse cx="615" cy="805" rx="58" ry="22" fill="#d97706"/>
-  <ellipse cx="755" cy="805" rx="58" ry="22" fill="#78350f"/>
-  <ellipse cx="895" cy="805" rx="58" ry="22" fill="#f59e0b"/>
-  <ellipse cx="1035" cy="805" rx="58" ry="22" fill="#059669"/>
-
-  <!-- Meja & kursi panjang -->
-  <rect x="40" y="1060" width="440" height="32" rx="8" fill="#92400e"/>
-  <rect x="70" y="1092" width="24" height="220" fill="#78350f"/>
-  <rect x="426" y="1092" width="24" height="220" fill="#78350f"/>
-
-  <!-- Siluet pelanggan -->
-  <circle cx="150" cy="910" r="46" fill="#334155"/>
-  <path d="M85 1060 Q150 960 215 1060 Z" fill="#1e293b"/>
-
-  <circle cx="310" cy="890" r="48" fill="#1e293b"/>
-  <path d="M240 1060 Q310 945 380 1060 Z" fill="#0f766e"/>
-
-  <circle cx="450" cy="920" r="44" fill="#334155"/>
-  <path d="M390 1060 Q450 970 510 1060 Z" fill="#15803d"/>
-
-  <!-- Lantai keramik -->
-  <rect x="0" y="1312" width="1200" height="288" fill="#cbd5e1"/>
-  <line x1="0" y1="1400" x2="1200" y2="1400" stroke="#94a3b8" stroke-width="2"/>
-  <line x1="0" y1="1500" x2="1200" y2="1500" stroke="#94a3b8" stroke-width="2"/>
-  <line x1="300" y1="1312" x2="300" y2="1600" stroke="#94a3b8" stroke-width="2"/>
-  <line x1="600" y1="1312" x2="600" y2="1600" stroke="#94a3b8" stroke-width="2"/>
-  <line x1="900" y1="1312" x2="900" y2="1600" stroke="#94a3b8" stroke-width="2"/>
-</svg>`;
-const LOGIN_BG_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(LOGIN_BG_SVG)}`;
+// Upload foto asli WARTEG KITA ke repository GitHub di path public/login-bg.jpg
+const LOGIN_BG_URL = '/login-bg.jpg';
 
 const INITIAL_USERS = [
   { username: 'adminpusat', password: '12345', role: 'admin', name: 'Admin Pusat (Owner)', phone: '081200000001' },
@@ -1036,7 +977,7 @@ export default function App() {
   if (!currentUser) {
     return (
       <div
-        style={{ backgroundImage: `url("${LOGIN_BG_URL}")` }}
+        style={{ backgroundImage: `url(${LOGIN_BG_URL})` }}
         className="relative min-h-screen bg-cover bg-center bg-no-repeat flex items-center justify-center p-4"
       >
         <div className="absolute inset-0 bg-gradient-to-br from-emerald-950/60 via-slate-950/45 to-emerald-900/60 backdrop-blur-[1.5px]" />
