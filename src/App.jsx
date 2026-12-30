@@ -31,7 +31,8 @@ import {
   CheckCircle2,
   FileText,
   BarChart3,
-  Download
+  Download,
+  Search
 } from 'lucide-react';
 
 const firebaseConfig = {
@@ -72,6 +73,21 @@ const MONTHS = [
   { value: 10, label: 'November', short: 'Nov' },
   { value: 11, label: 'Desember', short: 'Des' },
 ];
+
+const MONTH_ALIASES = {
+  jan: 0, januari: 0,
+  feb: 1, februari: 1,
+  mar: 2, maret: 2,
+  apr: 3, april: 3,
+  mei: 4,
+  jun: 5, juni: 5,
+  jul: 6, juli: 6,
+  agu: 7, agus: 7, agustus: 7,
+  sep: 8, sept: 8, september: 8,
+  okt: 9, oktober: 9,
+  nov: 10, november: 10,
+  des: 11, desember: 11,
+};
 
 const getWartegRekanList = (warteg) => {
   if (Array.isArray(warteg?.rekanUsernames)) {
@@ -154,6 +170,66 @@ const getWeekStartMonday = (dateObj) => {
   return d;
 };
 
+const parseSearchCriteria = (rawQuery) => {
+  const q = String(rawQuery || '').toLowerCase().trim();
+  if (!q) return null;
+
+  let exactDateIso = null;
+  const isoMatch = q.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  const dmyMatch = q.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
+
+  if (isoMatch) {
+    exactDateIso = `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}-${String(isoMatch[3]).padStart(2, '0')}`;
+  } else if (dmyMatch) {
+    exactDateIso = `${dmyMatch[3]}-${String(dmyMatch[2]).padStart(2, '0')}-${String(dmyMatch[1]).padStart(2, '0')}`;
+  }
+
+  let monthIndex = null;
+  for (const [alias, idx] of Object.entries(MONTH_ALIASES)) {
+    const regex = new RegExp(`\\b${alias}\\b`, 'i');
+    if (regex.test(q)) {
+      monthIndex = idx;
+      break;
+    }
+  }
+
+  const yearMatch = q.match(/\b(20\d{2})\b/);
+  const yearFilter = yearMatch ? Number(yearMatch[1]) : null;
+
+  const dayWithMonthMatch = q.match(
+    /\b(\d{1,2})\s+(jan|januari|feb|februari|mar|maret|apr|april|mei|jun|juni|jul|juli|agu|agus|agustus|sep|sept|september|okt|oktober|nov|november|des|desember)\b/i
+  );
+  if (!exactDateIso && dayWithMonthMatch) {
+    const dayNum = String(dayWithMonthMatch[1]).padStart(2, '0');
+    const mIdx = MONTH_ALIASES[dayWithMonthMatch[2].toLowerCase()];
+    const yr = yearFilter || new Date().getFullYear();
+    if (mIdx !== undefined) {
+      exactDateIso = `${yr}-${String(mIdx + 1).padStart(2, '0')}-${dayNum}`;
+    }
+  }
+
+  const wantsIssues = /\b(masalah|rusak|kendala|kompor|bocor|perbaikan|komplain)\b/.test(q);
+  const wantsFinance = /\b(keuangan|uang|pendapatan|kotor|bersih|tunai|qris|modal|bensin|operasional|listrik|sewa|biaya)\b/.test(q);
+
+  const monthNamesPattern = Object.keys(MONTH_ALIASES).join('|');
+  const cleanedTokens = q
+    .replace(/\b(tanggal|tgl|bulan|tahun|data|laporan|keuangan|ringkasan|yang|pada|di|dan|atau|untuk|warteg|cabang)\b/g, ' ')
+    .replace(/\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|20\d{2}|\d{1,2})\b/g, ' ')
+    .replace(new RegExp(`\\b(${monthNamesPattern})\\b`, 'gi'), ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+
+  return {
+    raw: q,
+    exactDateIso,
+    monthIndex,
+    yearFilter,
+    wantsIssues,
+    wantsFinance,
+    cleanedTokens,
+  };
+};
+
 const compressImage = (file, maxWidth = 800, quality = 0.6) =>
   new Promise((resolve) => {
     const reader = new FileReader();
@@ -198,6 +274,7 @@ export default function App() {
 
   const [summaryWartegFilter, setSummaryWartegFilter] = useState('ALL');
   const [dailyWartegFilter, setDailyWartegFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [chartGranularity, setChartGranularity] = useState('hari');
   const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
@@ -300,6 +377,7 @@ export default function App() {
       setLoginError('');
       setSummaryWartegFilter('ALL');
       setDailyWartegFilter('ALL');
+      setSearchQuery('');
       setActiveTab(found.role === 'warteg' ? 'input_harian' : 'dashboard');
     } else {
       setLoginError('Username atau password salah.');
@@ -315,6 +393,7 @@ export default function App() {
     setEditingOp(null);
     setSummaryWartegFilter('ALL');
     setDailyWartegFilter('ALL');
+    setSearchQuery('');
   };
 
   const allowedWartegs = useMemo(() => {
@@ -376,6 +455,73 @@ export default function App() {
     () => issues.filter((i) => summaryTargetUsernames.includes(i.wartegUsername)),
     [issues, summaryTargetUsernames]
   );
+
+  const searchResult = useMemo(() => {
+    const criteria = parseSearchCriteria(searchQuery);
+    if (!criteria) return null;
+
+    const matchesDateOrMonth = (dateVal) => {
+      const dt = parseDateOnly(dateVal);
+      if (!dt) return false;
+      const iso = toIsoDateLocal(dt);
+      if (criteria.exactDateIso && iso !== criteria.exactDateIso) return false;
+      if (criteria.monthIndex !== null && dt.getMonth() !== criteria.monthIndex) return false;
+      if (criteria.yearFilter !== null && dt.getFullYear() !== criteria.yearFilter) return false;
+      return true;
+    };
+
+    const matchesTextTokens = (haystack) => {
+      if (!criteria.cleanedTokens.length) return true;
+      const text = String(haystack || '').toLowerCase();
+      return criteria.cleanedTokens.every((tok) => text.includes(tok));
+    };
+
+    const matchedDaily = summaryDaily.filter((r) => {
+      const dateOk = matchesDateOrMonth(r.date);
+      const textOk = matchesTextTokens(`${r.wartegName || ''} ${r.catatanLain || ''} ${r.date || ''}`);
+      return dateOk && textOk;
+    });
+
+    const matchedOp = summaryOp.filter((e) => {
+      const dateOk = matchesDateOrMonth(e.date);
+      const textOk = matchesTextTokens(`${e.wartegName || ''} ${e.category || ''} ${e.note || ''} ${e.date || ''}`);
+      return dateOk && textOk;
+    });
+
+    const matchedIssues = summaryIssues.filter((i) => {
+      const dateOk = matchesDateOrMonth(i.createdAt);
+      const textOk = matchesTextTokens(
+        `${i.wartegName || ''} ${i.title || ''} ${i.description || ''} ${i.reportedBy || ''} ${i.resolutionNote || ''}`
+      );
+      return dateOk && textOk;
+    });
+
+    const totalTunai = matchedDaily.reduce((s, r) => s + getReportTunaiQris(r).tunai, 0);
+    const totalQris = matchedDaily.reduce((s, r) => s + getReportTunaiQris(r).qris, 0);
+    const totalKotor = totalTunai + totalQris;
+    const totalModal = matchedDaily.reduce((s, r) => s + Number(r.modal || 0), 0);
+    const totalBensin = matchedDaily.reduce((s, r) => s + Number(r.bensin || 0), 0);
+    const totalLain = matchedDaily.reduce((s, r) => s + Number(r.pengeluaranLain || 0), 0);
+    const totalOp = matchedOp.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp;
+
+    const hasFinanceData = matchedDaily.length > 0 || matchedOp.length > 0;
+
+    return {
+      criteria,
+      matchedDaily,
+      matchedOp,
+      matchedIssues,
+      hasFinanceData,
+      finance: {
+        totalTunai,
+        totalQris,
+        totalKotor,
+        totalPengeluaran: totalModal + totalBensin + totalLain + totalOp,
+        totalBersih,
+      },
+    };
+  }, [searchQuery, summaryDaily, summaryOp, summaryIssues]);
 
   const allowedUsernames = useMemo(() => allowedWartegs.map((w) => w.username), [allowedWartegs]);
 
@@ -1091,6 +1237,149 @@ export default function App() {
       <main className="max-w-6xl w-full mx-auto p-4 flex-1 space-y-6">
         {activeTab === 'dashboard' && currentUser.role !== 'warteg' && (
           <div className="space-y-5">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div className="relative">
+                <Search size={18} className="text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari cepat: misal 'keuangan 2026-12-30', 'bulan desember', atau 'laporan masalah bulan desember'..."
+                  className="w-full pl-10 pr-9 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl text-sm outline-none transition"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-slate-400 hover:text-slate-700 absolute right-3 top-1/2 -translate-y-1/2"
+                    title="Hapus pencarian"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+
+              {searchResult && (
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                        Jawaban Instan Pencarian • {summaryWartegLabel}
+                      </p>
+                      <p className="text-sm font-bold text-slate-800">
+                        Hasil untuk &ldquo;{searchQuery}&rdquo;
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {searchResult.hasFinanceData && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('laporan_harian')}
+                          className="px-3 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold transition"
+                        >
+                          Buka Laporan Harian
+                        </button>
+                      )}
+                      {searchResult.matchedIssues.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('masalah')}
+                          className="px-3 py-1 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-semibold transition"
+                        >
+                          Buka Laporan Masalah ({searchResult.matchedIssues.length})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!searchResult.hasFinanceData && searchResult.matchedIssues.length === 0 ? (
+                    <p className="text-sm text-slate-600 bg-white p-3 rounded-lg border border-emerald-100">
+                      Tidak ditemukan data keuangan maupun laporan masalah yang cocok dengan kata kunci tersebut.
+                    </p>
+                  ) : (
+                    <>
+                      {searchResult.hasFinanceData && (
+                        <div className="bg-white rounded-xl border border-emerald-200 p-3.5 space-y-2.5">
+                          <p className="text-xs font-bold text-slate-700">
+                            Ringkasan Keuangan Cocok ({searchResult.matchedDaily.length} laporan harian, {searchResult.matchedOp.length} biaya operasional)
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div className="p-2.5 bg-slate-50 rounded-lg">
+                              <span className="text-slate-500 block">Pendapatan Kotor</span>
+                              <strong className="text-sm text-emerald-700">
+                                {formatRp(searchResult.finance.totalKotor)}
+                              </strong>
+                            </div>
+                            <div className="p-2.5 bg-slate-50 rounded-lg">
+                              <span className="text-slate-500 block">Tunai / QRIS</span>
+                              <strong className="text-slate-800 block">
+                                {formatRp(searchResult.finance.totalTunai)}
+                              </strong>
+                              <span className="text-sky-700 font-semibold">
+                                QRIS: {formatRp(searchResult.finance.totalQris)}
+                              </span>
+                            </div>
+                            <div className="p-2.5 bg-slate-50 rounded-lg">
+                              <span className="text-slate-500 block">Total Pengeluaran</span>
+                              <strong className="text-sm text-rose-600">
+                                {formatRp(searchResult.finance.totalPengeluaran)}
+                              </strong>
+                            </div>
+                            <div className="p-2.5 bg-emerald-600 text-white rounded-lg">
+                              <span className="text-emerald-100 block">Estimasi Bersih</span>
+                              <strong className="text-sm">
+                                {formatRp(searchResult.finance.totalBersih)}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {searchResult.matchedIssues.length > 0 && (
+                        <div className="bg-white rounded-xl border border-amber-200 p-3.5 space-y-2">
+                          <p className="text-xs font-bold text-slate-700">
+                            Laporan Masalah Cocok ({searchResult.matchedIssues.length})
+                          </p>
+                          <div className="divide-y divide-slate-100">
+                            {searchResult.matchedIssues.map((iss) => {
+                              const dt = parseDateOnly(iss.createdAt);
+                              const tglLabel = dt ? toIsoDateLocal(dt) : '-';
+                              return (
+                                <div key={iss.id} className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2 text-xs">
+                                  <div>
+                                    <p className="font-bold text-slate-800">
+                                      {iss.title}{' '}
+                                      <span className="font-normal text-slate-500">
+                                        ({iss.wartegName} • {tglLabel})
+                                      </span>
+                                    </p>
+                                    {iss.description && (
+                                      <p className="text-slate-600 mt-0.5">{iss.description}</p>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full font-semibold whitespace-nowrap ${
+                                      iss.status === 'confirmed'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {iss.status === 'confirmed'
+                                      ? `Terkonfirmasi (${formatRp(iss.repairCost || 0)})`
+                                      : 'Menunggu Konfirmasi'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold text-slate-800">Ringkasan Keuangan</h2>
