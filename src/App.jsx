@@ -47,6 +47,9 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
+// Letakkan gambar background di folder public/login-bg.jpg
+const LOGIN_BG_URL = '/login-bg.jpg';
+
 const INITIAL_USERS = [
   { username: 'adminpusat', password: '12345', role: 'admin', name: 'Admin Pusat (Owner)', phone: '081200000001' },
   { username: 'hendra', password: '123', role: 'rekan', name: 'Hendra Wijaya', phone: '081200000002' },
@@ -193,14 +196,12 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState(() => nowDate.getMonth());
   const [selectedYear, setSelectedYear] = useState(() => nowDate.getFullYear());
 
-  // Filter cabang warteg di Ringkasan (Admin & Rekan) dan Laporan Harian (Admin)
   const [summaryWartegFilter, setSummaryWartegFilter] = useState('ALL');
   const [dailyWartegFilter, setDailyWartegFilter] = useState('ALL');
 
   const [chartGranularity, setChartGranularity] = useState('hari');
   const [chartYear, setChartYear] = useState(() => nowDate.getFullYear());
 
-  // State edit Laporan Harian (Admin)
   const [editingDaily, setEditingDaily] = useState(null);
   const [editDDate, setEditDDate] = useState('');
   const [editDTunai, setEditDTunai] = useState('');
@@ -210,7 +211,6 @@ export default function App() {
   const [editDLain, setEditDLain] = useState('');
   const [editDCatatanLain, setEditDCatatanLain] = useState('');
 
-  // State edit Biaya Operasional (Admin)
   const [editingOp, setEditingOp] = useState(null);
   const [editOpWarteg, setEditOpWarteg] = useState('');
   const [editOpDate, setEditOpDate] = useState('');
@@ -582,7 +582,6 @@ export default function App() {
     const totalModal = periodDaily.reduce((s, r) => s + Number(r.modal || 0), 0);
     const totalBensin = periodDaily.reduce((s, r) => s + Number(r.bensin || 0), 0);
     const totalLain = periodDaily.reduce((s, r) => s + Number(r.pengeluaranLain || 0), 0);
-    // Hindari penghitungan ganda: biaya perbaikan terkonfirmasi sudah dicatat ke Biaya Tak Terduga di operational_expenses
     const totalOp = periodOp.reduce((s, e) => s + Number(e.amount || 0), 0);
     const totalPerbaikan = periodConfirmedRepair.reduce((s, i) => s + Number(i.repairCost || 0), 0);
     const totalBersih = totalKotor - totalModal - totalBensin - totalLain - totalOp;
@@ -977,14 +976,19 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-emerald-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8 border border-emerald-100">
+      <div
+        style={{ backgroundImage: `url(${LOGIN_BG_URL})` }}
+        className="relative min-h-screen bg-cover bg-center bg-no-repeat flex items-center justify-center p-4"
+      >
+        <div className="absolute inset-0 bg-gradient-to-br from-emerald-950/65 via-slate-950/55 to-emerald-900/65 backdrop-blur-[2px]" />
+
+        <div className="relative z-10 bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl w-full max-w-md p-8 border border-white/60">
           <div className="flex flex-col items-center mb-6">
             <div className="w-14 h-14 bg-emerald-600 text-white rounded-2xl flex items-center justify-center mb-3 shadow-md">
               <Store size={30} />
             </div>
             <h1 className="text-2xl font-bold text-slate-800">WartegKita</h1>
-            <p className="text-sm text-slate-500">Pembukuan Digital Transparan Multi-Cabang</p>
+            <p className="text-sm text-slate-600 text-center">Pembukuan Digital Transparan Multi-Cabang</p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
@@ -995,7 +999,7 @@ export default function App() {
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
                 placeholder="Masukkan username"
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                className="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                 required
               />
             </div>
@@ -1006,7 +1010,7 @@ export default function App() {
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="Masukkan password"
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                className="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                 required
               />
             </div>
